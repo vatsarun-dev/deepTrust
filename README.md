@@ -25,7 +25,7 @@ Open the Vite address printed in the terminal and navigate to /check. Vite proxi
 - **Optional visual scan:** set SIGHTENGINE_API_USER and SIGHTENGINE_API_SECRET. Install FFmpeg (both ffmpeg and ffprobe on PATH) to score sampled video frames. Select the external-scan checkbox to send media to the provider. Frame scores can miss short edits, audio impersonation, and generators outside the detector’s coverage.
 - **Metadata:** ExifTool runs locally by default for supported uploads and reports selected EXIF, XMP, and container fields such as camera tags, timestamps, and software or encoder tags. These are descriptive fields. If the evidence cannot establish origin, the report says so.
 - **Browser C2PA fallback:** if the server verifier fails, the upload page retries the original file locally using the Content Authenticity Initiative’s browser SDK and its trust settings.
-- **SynthID:** the report links to Google’s detector. Upload the file there to run the watermark check with Google.
+- **SynthID:** open [Google’s SynthID Detector](https://synthid.com/) from the image or video form or the media report on `/check`. Upload the original file on Google’s site to run the watermark check and see the result there.
 - **Storage:** verification uploads are temporary and deleted after processing. When MongoDB is configured, the app records the claim, sources, and analysis results, including displayed metadata. Complaint uploads use the existing separate storage flow.
 
 ## TypeScript build and deployment
