@@ -19,13 +19,6 @@ export function scanConfiguration(): ScanConfiguration {
   return missing.length ? { status: "not_configured", variables: missing } : null;
 }
 
-export function statusFromScore(score: number) {
-  if (score >= 0.85) return "AI_GENERATED";
-  if (score >= 0.6) return "LIKELY_AI_GENERATED";
-  if (score >= 0.4) return "POSSIBLY_AI_GENERATED";
-  return "LIKELY_AUTHENTIC";
-}
-
 function classifyFailure(http: number | undefined, type: string | undefined): ScanFailure {
   if (http === 401 || http === 403 || type === "credentials_error") return "credentials_rejected";
   if (http === 429 || type === "usage_limit") return "rate_limit";
@@ -64,11 +57,6 @@ async function scanImage(input: string | { path?: string; buffer?: Buffer; mimet
     if (axios.isAxiosError(error) && ["ECONNABORTED", "ETIMEDOUT"].includes(error.code || "")) return { status: "timeout" };
     return { status: "provider_failure" };
   }
-}
-
-export async function analyzeImage(input: Parameters<typeof scanImage>[0]) {
-  const scan = scanConfiguration() ?? await scanImage(input);
-  return { ...scan, syntheticMedia: { status: scan.status === "completed" ? statusFromScore(scan.score) : "ANALYSIS_UNAVAILABLE" } };
 }
 
 export { scanImage };

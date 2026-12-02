@@ -11,6 +11,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@contentauth/c2pa-wasm": "0.13.3",
     "@google/genai": "^2.24.0",
     "axios": "^1.14.0",
     "cors": "^2.8.5",

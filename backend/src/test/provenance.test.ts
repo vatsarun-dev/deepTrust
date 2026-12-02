@@ -17,3 +17,11 @@ test("a composite carries a distinct AI editing declaration", () => {
 test("a signature alone is insufficient to infer AI generation", () => {
   assert.equal(interpretManifest(manifest("Trusted", "digitalCapture")).declaration, null);
 });
+test("an active manifest validation failure rules out a trusted declaration", () => {
+  const report = {
+    ...manifest("Trusted", "trainedAlgorithmicMedia"),
+    validation_results: { activeManifest: { failure: [{ code: "assertion.dataHash.mismatch" }] } },
+  };
+  assert.equal(interpretManifest(report).status, "invalid");
+  assert.equal(interpretManifest(report).declaration, null);
+});

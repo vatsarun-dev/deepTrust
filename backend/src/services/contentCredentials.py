@@ -6,7 +6,7 @@ from pathlib import Path
 from c2pa import Context, Reader, C2paError
 
 settings = {"verify": {"verify_after_reading": True, "verify_trust": True,
-                       "remote_manifest_fetch": False}}
+                       "remote_manifest_fetch": False, "ocsp_fetch": False}}
 try:
     if os.environ.get("C2PA_TRUST_ANCHORS"):
         settings["trust"] = {"trust_anchors": Path(os.environ["C2PA_TRUST_ANCHORS"]).read_text(encoding="utf-8")}

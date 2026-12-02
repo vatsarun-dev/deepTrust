@@ -4,7 +4,6 @@ import assert from "node:assert/strict";
 import fs from "fs/promises";
 import os from "os";
 import path from "path";
-import { statusFromScore, analyzeImage } from "../services/imageDetectionService.js";
 import { runGeneralAgent } from "../services/agent/generalAgentService.js";
 import { evaluateEvidenceSufficiency } from "../services/agent/evidenceSufficiencyService.js";
 import { webSearchTool, _resetWebSearchState } from "../services/webSearchService.js";
@@ -75,23 +74,6 @@ test("media authenticity cannot establish an otherwise verified claim's context"
   );
   assert.equal(result.status, "UNCERTAIN");
   assert.equal(result.relationship, "AUTHENTICITY_DOES_NOT_ESTABLISH_CONTEXT");
-});
-
-test("image detector preserves provider threshold states", () => {
-  assert.equal(statusFromScore(0.9), "AI_GENERATED");
-  assert.equal(statusFromScore(0.7), "LIKELY_AI_GENERATED");
-  assert.equal(statusFromScore(0.45), "POSSIBLY_AI_GENERATED");
-  assert.equal(statusFromScore(0.1), "LIKELY_AUTHENTIC");
-});
-
-test("missing media-forensics configuration reports unavailable rather than a verdict", async () => {
-  const result = await analyzeImage({
-    buffer: Buffer.from([0xff, 0xd8, 0xff, 0xd9]),
-    originalname: "sample.jpg",
-    mimetype: "image/jpeg",
-  });
-  assert.ok(result);
-  assert.equal(result.syntheticMedia.status, "ANALYSIS_UNAVAILABLE");
 });
 
 test("simple science is routed directly without RAG or web tools", async () => {

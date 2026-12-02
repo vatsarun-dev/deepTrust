@@ -1,4 +1,5 @@
 import type { Evidence } from "../types";
+import { provenanceSummary } from "../../../backend/src/services/credentialFindings";
 import { useEffect, useRef, useState } from "react";
 import { useForm } from "react-hook-form";
 import { gsap } from "gsap";
@@ -25,7 +26,6 @@ const metadataMessages: Record<string, string> = {
 };
 
 const credentialMessages: Record<string, string> = {
-  none_found: "No embedded C2PA manifest was found.",
   unsupported_media: "The C2PA verifier does not support this file format.",
   interpreter_missing: "The configured Python interpreter could not be found.",
   package_missing: "The C2PA verifier requires a Python package that is missing.",
@@ -72,14 +72,6 @@ function isImage(file) {
 function fileSize(bytes) {
   if (!Number.isFinite(bytes)) return "";
   return `${(bytes / 1024 / 1024).toFixed(bytes > 1024 * 1024 ? 1 : 2)} MB`;
-}
-
-function SynthIdLink() {
-  return (
-    <a className="text-sm font-medium text-white underline underline-offset-4" href="https://synthid.com/" target="_blank" rel="noopener noreferrer">
-      Open Google SynthID Detector (new tab)
-    </a>
-  );
 }
 
 function EvidenceList({ items, title }: { items?: Evidence[]; title: string }) {
@@ -205,7 +197,7 @@ function CheckSection() {
         throw new Error(result.message || "The verification service returned an incomplete result.");
       }
       const provenance = result.mediaVerification?.provenance;
-      if (media && ["interpreter_missing", "package_missing", "runtime_blocked", "verification_failed"].includes(provenance?.c2pa?.status)) {
+      if (media && provenance?.browserFallback !== false && ["interpreter_missing", "package_missing", "runtime_blocked", "verification_failed"].includes(provenance?.c2pa?.status)) {
         try {
           const { checkBrowserCredentials } = await import("../browserCredentials");
           provenance.c2pa = await checkBrowserCredentials(media);
@@ -358,10 +350,6 @@ function CheckSection() {
               <input type="checkbox" checked={externalScan} onChange={event => setExternalScan(event.target.checked)} />
               Send {mode === "Image" ? "this image" : "sampled video frames"} to Sightengine for an optional visual check.
             </label>}
-            <div className="mb-4 space-y-1 rounded-xl border border-white/10 bg-black/20 p-3">
-              <SynthIdLink />
-              <p className="text-xs leading-5 text-white/65">To check for a SynthID watermark, upload the original {mode === "Image" ? "image" : "video"} on Google’s site.</p>
-            </div>
             </>}
             {apiError ? <p className="mb-4 text-sm text-[var(--accent)]">{apiError}</p> : null}
             {mode && <button disabled={localLoading} type="submit" className="dt-button w-full">{localLoading ? "Verifying evidence..." : mode === "News" ? "Verify news claim" : `Check ${mode.toLowerCase()}`}</button>}
@@ -393,16 +381,13 @@ function CheckSection() {
                     {Object.entries(media.provenance.metadata.tags).map(([key,value]) =>
                       <div key={key}><dt className="text-white/50">{key}</dt><dd>{String(value)}</dd></div>)}
                   </dl>
-                  <h3 className="font-semibold">Provenance evidence</h3>
-                  <p>{credentialMessages[media.provenance.c2pa.status]}</p>
-                  {media.provenance.c2pa.source === "browser" && <p className="text-sm">Checked locally in this browser.</p>}
-                  {media.provenance.c2pa.signer && <p>Reported signer · {media.provenance.c2pa.signer}</p>}
-                  <p>{media.explanation}</p>
-                </div>}
-                {media && <div className="space-y-2 rounded-[1.25rem] border border-white/10 p-4">
-                  <h3 className="font-semibold">SynthID watermark</h3>
-                  <p className="text-sm text-white/70">Not checked in DeepTrust. Upload the original file on Google’s site to see the result there.</p>
-                  <SynthIdLink />
+                  {media.provenance.c2pa.status !== "none_found" && <>
+                    <h3 className="font-semibold">Content Credentials</h3>
+                    <p>{credentialMessages[media.provenance.c2pa.status]}</p>
+                    {media.provenance.c2pa.source === "browser" && <p className="text-sm">Checked locally in this browser.</p>}
+                    {media.provenance.c2pa.signer && <p>Reported signer · {media.provenance.c2pa.signer}</p>}
+                  </>}
+                  <p>{provenanceSummary(media.provenance.c2pa)}</p>
                 </div>}
                 {media?.visualScan && <div className="space-y-2 rounded-[1.25rem] border border-white/10 p-4">
                   <h3 className="font-semibold">Optional Sightengine scan</h3>
@@ -414,7 +399,7 @@ function CheckSection() {
                       `${media.visualScan.framesScanned} of ${media.visualScan.framesSampled} sampled frames scored.`}
                   </p>}
                   {typeof media.visualScan.score === "number" && <p>
-                    {media.visualScan.scope === "sampled_frames" ? "Average sampled-frame estimate" : "AI-generation or editing estimate"} · {Math.round(media.visualScan.score * 100)}%
+                    {media.visualScan.scope === "sampled_frames" ? "Average sampled-frame AI-generation or editing estimate" : "AI-generation or editing estimate"} · {new Intl.NumberFormat(undefined, { style: "percent", maximumFractionDigits: 2 }).format(media.visualScan.score)}
                   </p>}
                 </div>}
                 {media?.url ? <a href={media.url} target="_blank" rel="noreferrer" className="text-sm text-[var(--accent)] underline">Open securely stored media</a> : null}

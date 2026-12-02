@@ -37,7 +37,8 @@ export interface AnalysisResult {
     uploadError?: string;
     provenance?: {
       metadata: { status: string; reader: string; tags: Record<string, string | number> };
-      c2pa: { status: string; signer?: string; validation?: string; source?: string };
+      c2pa: { status: string; signer?: string; declaration?: "AI_GENERATED" | "AI_EDITED" | null; source?: string };
+      browserFallback?: boolean;
     };
   };
   claimMediaConsistency?: { status: string; reason: string };
