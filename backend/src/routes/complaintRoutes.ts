@@ -1,35 +1,19 @@
-import { backendRoot } from "../config/paths.js";
 import express from "express";
-import fs from "fs";
-import multer from "multer";
-import path from "path";
 import {
-  submitComplaint,
-  generateComplaintDraft,
-  downloadComplaintPdf,
+  addCasePost, caseDatabase, createCase, downloadComplaintPdf, getCase, listCases,
+  saveNcrpAcknowledgement, updateCase, updateCasePost,
 } from "../controllers/complaintController.js";
+import { requireCaseSession } from "../middleware/caseSession.js";
 
 const router = express.Router();
-const complaintUploadDir = path.join(backendRoot, "src", "uploads", "complaints");
-fs.mkdirSync(complaintUploadDir, { recursive: true });
-
-const storage = multer.diskStorage({
-  destination(req, file, cb) {
-    cb(null, complaintUploadDir);
-  },
-  filename(req, file, cb) {
-    const safeName = String(file.originalname || "evidence").replace(/\s+/g, "-").toLowerCase();
-    cb(null, `${Date.now()}-${safeName}`);
-  },
-});
-
-const upload = multer({
-  storage,
-  limits: { fileSize: 8 * 1024 * 1024, files: 8 },
-});
-
-router.post("/generate", generateComplaintDraft);
-router.post("/", upload.array("evidenceFiles", 8), submitComplaint);
+router.use(requireCaseSession, caseDatabase);
+router.get("/", listCases);
+router.post("/", createCase);
+router.get("/:id", getCase);
+router.patch("/:id", updateCase);
+router.post("/:id/posts", addCasePost);
+router.patch("/:id/posts/:postId", updateCasePost);
+router.patch("/:id/ncrp", saveNcrpAcknowledgement);
 router.get("/:id/pdf", downloadComplaintPdf);
 
 export default router;

@@ -5,6 +5,7 @@ import { verifyMedia } from "../services/mediaVerification.js";
 import { validateUploadedMedia } from "../services/mediaStorageService.js";
 import { isDatabaseReady } from "../config/db.js";
 import Verification from "../models/Verification.js";
+import { signToken } from "../services/signedToken.js";
 
 function clean(value) {
   return String(value || "").trim();
@@ -98,6 +99,17 @@ async function analyzeContent(req: Request, res: Response, next: NextFunction) {
       uploadedFile && mediaInfo ? verifyMedia(uploadedFile, mediaInfo.kind, req.body.externalScan === "true") : null,
     ]);
     const mediaVerification = mediaResult && { ...mediaResult, type: mediaResult.mediaType };
+    const visual = mediaResult?.visualScan;
+    const reportScanToken = mediaResult && Buffer.byteLength(process.env.AUTH_SESSION_SECRET?.trim() || "") >= 32
+      ? signToken("scan", {
+        kind: mediaResult.mediaType,
+        status: visual?.status,
+        score: visual && "score" in visual ? visual.score ?? undefined : undefined,
+        framesScanned: visual && "framesScanned" in visual ? visual.framesScanned : undefined,
+        framesSampled: visual && "framesSampled" in visual ? visual.framesSampled : undefined,
+        credentialDeclaration: mediaResult.provenance.c2pa.declaration || undefined,
+      }, 60 * 60 * 1000)
+      : undefined;
     const claimMediaConsistency = consistencyFor(text, claimVerification, mediaVerification);
     const requestedMode = clean(req.body?.explanationMode).toLowerCase();
     const explanationMode = requestedMode === "legal" ? "advice"
@@ -115,6 +127,7 @@ async function analyzeContent(req: Request, res: Response, next: NextFunction) {
       answer: claimVerification.summary,
       claimVerification,
       mediaVerification,
+      reportScanToken,
       claimMediaConsistency,
       evidence: claimVerification.evidence || [],
       toolsUsed: claimVerification.toolsUsed || [],

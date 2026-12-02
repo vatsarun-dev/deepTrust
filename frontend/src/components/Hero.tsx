@@ -79,7 +79,7 @@ function Hero() {
               Run a Verification
             </Link>
             <Link to="/complaint" className="dt-button-muted">
-              Report a Campaign
+              Report Misuse
             </Link>
           </div>
         </div>

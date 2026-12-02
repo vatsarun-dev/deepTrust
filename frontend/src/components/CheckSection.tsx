@@ -6,6 +6,7 @@ import { gsap } from "gsap";
 import { useAppContext } from "../context/AppContext.tsx";
 import ExplanationModeSwitcher from "./ExplanationModeSwitcher.tsx";
 import ImageGuidance from "./ImageGuidance.tsx";
+import { Link } from "react-router-dom";
 
 const API_BASE_URL = import.meta.env.VITE_API_URL || "";
 const checkModes = ["News", "Image", "Video"] as const;
@@ -366,6 +367,7 @@ function CheckSection() {
             </>}
             {apiError ? <p className="mb-4 text-sm text-[var(--accent)]">{apiError}</p> : null}
             {mode && <button disabled={localLoading} type="submit" className="dt-button w-full">{localLoading ? "Verifying evidence..." : mode === "News" ? "Verify news claim" : `Check ${mode.toLowerCase()}`}</button>}
+            {mode !== "News" && <Link to="/complaint/new" className="mt-4 inline-block text-sm underline">Report misuse from a post URL</Link>}
           </form>
 
           {mode && (analysisResult || localLoading) && <div className="rounded-[2rem] border border-white/10 bg-[linear-gradient(180deg,rgba(255,59,59,0.08),rgba(255,255,255,0.02))] p-6" aria-live="polite">
@@ -444,6 +446,11 @@ function CheckSection() {
                 {mode !== "Image" && analysisResult.nextSteps?.length ? <div className="space-y-2"><p className="text-xs uppercase tracking-[0.24em] text-white/45">What should I do next?</p>{analysisResult.nextSteps.map((step, index) => <p key={`${step}-${index}`} className="text-sm leading-6 text-white/72">{index + 1}. {step}</p>)}</div> : null}
 
                 <div className="flex flex-wrap gap-3">
+                  {media && (mode === "Image" || mode === "Video") && (
+                    <Link className="dt-button" to="/complaint/new" state={{ scanToken: analysisResult.reportScanToken }}>
+                      Report misuse of my image or video
+                    </Link>
+                  )}
                   {analysisResult.claimText && <button type="button" className="dt-button" onClick={handleDefenseKit}>{defenseLoading ? "Generating..." : "Generate defense kit"}</button>}
                   {analysisResult.hasImage ? <button type="button" className="dt-button-muted" onClick={handleImageTrace}>{traceLoading ? "Searching..." : "Related web search"}</button> : null}
                 </div>

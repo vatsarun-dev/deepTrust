@@ -16,6 +16,8 @@ function App() {
         <Route path="/check" element={<CheckPage />} />
         <Route path="/reputation" element={<Navigate to="/" replace />} />
         <Route path="/complaint" element={<ComplaintPage />} />
+        <Route path="/complaint/new" element={<ComplaintPage />} />
+        <Route path="/complaint/:caseId" element={<ComplaintPage />} />
         <Route path="/auth" element={<AuthPage />} />
       </Routes>
       <Footer />

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useForm } from "react-hook-form";
-import { useNavigate } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 import { useAppContext } from "../context/AppContext.tsx";
 
 const API_BASE_URL = import.meta.env.VITE_API_URL || "";
@@ -23,6 +23,7 @@ function AuthPage() {
   const [submitting, setSubmitting] = useState(false);
   const [authError, setAuthError] = useState("");
   const navigate = useNavigate();
+  const location = useLocation();
   const { user, setUser } = useAppContext();
   const {
     register,
@@ -69,13 +70,15 @@ function AuthPage() {
           responseData?.message || `Authentication failed (${response.status}).`
         );
       }
-      if (!responseData) {
-        throw new Error("Backend returned an empty response.");
+      if (!responseData?.user || typeof responseData.token !== "string") {
+        throw new Error("Backend returned no authenticated session.");
       }
 
-      setUser(responseData.user);
+      setUser(responseData.user, responseData.token);
       reset();
-      navigate("/");
+      const returnTo = location.state?.returnTo;
+      const returnsToComplaint = typeof returnTo === "string" && /^\/complaint(?:\/(?:new|[a-f0-9]{24}))?$/i.test(returnTo);
+      navigate(returnsToComplaint ? returnTo : "/", { replace: true, state: location.state?.reportState });
     } catch (error) {
       setAuthError(error.message || "Unable to complete authentication.");
     } finally {

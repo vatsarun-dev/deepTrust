@@ -4,7 +4,6 @@ import ControlSection from "../components/ControlSection.tsx";
 import RealitySection from "../components/RealitySection.tsx";
 import SolutionSection from "../components/SolutionSection.tsx";
 import CheckSection from "../components/CheckSection.tsx";
-import ComplaintSection from "../components/ComplaintSection.tsx";
 import TrendingFakeSection from "../components/TrendingFakeSection.tsx";
 import SimulatorSection from "../components/SimulatorSection.tsx";
 
@@ -19,7 +18,6 @@ function Home() {
       <TrendingFakeSection />
       <CheckSection />
       <SimulatorSection />
-      <ComplaintSection />
     </main>
   );
 }

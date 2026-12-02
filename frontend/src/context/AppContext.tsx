@@ -1,40 +1,46 @@
 import type { ReactNode } from "react";
-import type { AnalysisResult, ComplaintDraft, DefenseKit, ReputationReport, User } from "../types";
+import type { AnalysisResult, DefenseKit, ReputationReport, User } from "../types";
 import { createContext, useContext, useEffect, useMemo, useState } from "react";
 
 const AppContext = createContext<ReturnType<typeof useAppState> | null>(null);
-const USER_STORAGE_KEY = "deeptrust_user";
+const SESSION_STORAGE_KEY = "deeptrust_session";
+
+type Session = { user: User; token: string };
+
+function restoreSession(): Session | null {
+  try {
+    const session = JSON.parse(window.sessionStorage.getItem(SESSION_STORAGE_KEY) || "null");
+    return typeof session?.token === "string" && session.user?.id ? session : null;
+  } catch {
+    return null;
+  }
+}
 
 function useAppState() {
   const [analysisResult, setAnalysisResult] = useState<AnalysisResult | null>(null);
-  const [complaintDraft, setComplaintDraft] = useState<ComplaintDraft | null>(null);
-  const [lastComplaint, setLastComplaint] = useState<{ _id: string } | null>(null);
   const [defenseKit, setDefenseKit] = useState<DefenseKit | null>(null);
   const [reputationReport, setReputationReport] = useState<ReputationReport | null>(null);
   const [explanationMode, setExplanationMode] = useState("simple");
-  const [user, setUserState] = useState<User | null>(null);
+  const [session, setSession] = useState(restoreSession);
   const [loading, setLoading] = useState(false);
 
   useEffect(() => {
     try {
-      const storedUser = window.localStorage.getItem(USER_STORAGE_KEY);
-
-      if (storedUser) {
-        setUserState(JSON.parse(storedUser));
-      }
-    } catch (error) {
-      console.warn(`Unable to restore saved user session: ${error.message}`);
+      window.localStorage.removeItem("deeptrust_user");
+    } catch {
+      // A blocked storage API does not prevent sign-in for the current page.
     }
   }, []);
 
-  const setUser = (nextUser: User | null) => {
-    setUserState(nextUser);
+  const setUser = (user: User | null, token?: string) => {
+    const nextSession = user && token ? { user, token } : null;
+    setSession(nextSession);
 
     try {
-      if (nextUser) {
-        window.localStorage.setItem(USER_STORAGE_KEY, JSON.stringify(nextUser));
+      if (nextSession) {
+        window.sessionStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(nextSession));
       } else {
-        window.localStorage.removeItem(USER_STORAGE_KEY);
+        window.sessionStorage.removeItem(SESSION_STORAGE_KEY);
       }
     } catch (error) {
       console.warn(`Unable to persist user session: ${error.message}`);
@@ -45,29 +51,24 @@ function useAppState() {
     () => ({
       analysisResult,
       setAnalysisResult,
-      complaintDraft,
-      setComplaintDraft,
-      lastComplaint,
-      setLastComplaint,
       defenseKit,
       setDefenseKit,
       reputationReport,
       setReputationReport,
       explanationMode,
       setExplanationMode,
-      user,
+      user: session?.user ?? null,
+      sessionToken: session?.token ?? null,
       setUser,
       loading,
       setLoading,
     }),
     [
       analysisResult,
-      complaintDraft,
-      lastComplaint,
       defenseKit,
       reputationReport,
       explanationMode,
-      user,
+      session,
       loading,
     ]
   );

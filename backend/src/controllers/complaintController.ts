@@ -1,304 +1,213 @@
 import type { Request, Response, NextFunction } from "express";
-import fs from "fs/promises";
 import Complaint from "../models/Complaint.js";
+import User from "../models/User.js";
 import { isDatabaseReady } from "../config/db.js";
-import { buildComplaintDraft, classifyByKeywords } from "../services/complaintAIService.js";
-import {
-  buildImpactScore,
-  buildEmotionalRisk,
-  buildComplaintPriority,
-} from "../services/intelligenceService.js";
+import { readToken } from "../services/signedToken.js";
+import { buildSimplePdfBuffer, flattenLines } from "../services/complaintPdf.js";
 
-function normalizeText(value) {
-  return String(value || "").trim();
+const statuses = ["Draft", "Submitted", "Removed", "Rejected"];
+const scanLimits = "A detector estimate is supporting context. It cannot establish who posted the content, consent, or whether a crime occurred.";
+
+function fail(status: number, message: string): never {
+  throw Object.assign(new Error(message), { status });
 }
 
-function escapePdfText(value) {
-  return String(value || "")
-    .replace(/\\/g, "\\\\")
-    .replace(/\(/g, "\\(")
-    .replace(/\)/g, "\\)");
+function field(value: unknown, max: number) {
+  if (value === undefined) return "";
+  if (typeof value !== "string" || value.trim().length > max) fail(400, "One or more fields are invalid or too long.");
+  return value.trim();
 }
 
-function parseJsonField(value, fallback) {
-  if (!value) return fallback;
-  if (Array.isArray(value) || typeof value === "object") return value;
-
+function postFields(body: Request["body"]) {
+  const input = field(body?.url, 2048);
+  let url: URL;
   try {
-    return JSON.parse(String(value));
+    url = new URL(input);
   } catch {
-    return fallback;
+    return fail(400, "Enter a valid post URL beginning with http:// or https://.");
   }
+  if (!["https:", "http:"].includes(url.protocol) || url.username || url.password) {
+    fail(400, "Enter a public web post URL without embedded credentials.");
+  }
+  return { url: url.href, account: field(body?.account, 200), timestamps: field(body?.timestamps, 250) };
 }
 
-function flattenLines(text, lineWidth = 90) {
-  const words = String(text || "").split(/\s+/).filter(Boolean);
-  const lines: string[] = [];
-  let line = "";
-
-  for (const word of words) {
-    const next = line ? `${line} ${word}` : word;
-    if (next.length > lineWidth) {
-      if (line) lines.push(line);
-      line = word;
-    } else {
-      line = next;
-    }
-  }
-
-  if (line) lines.push(line);
-  return lines;
+function ownedCase(req: Request, res: Response) {
+  if (!/^[a-f0-9]{24}$/i.test(String(req.params.id))) fail(404, "Case not found.");
+  return { _id: req.params.id, ownerId: res.locals.ownerId };
 }
 
-function buildSimplePdfBuffer(lines: string[]) {
-  const safeLines = lines.map((line) => escapePdfText(line));
-  const textCommands = safeLines
-    .map((line, index) => `1 0 0 1 50 ${770 - index * 16} Tm (${line}) Tj`)
-    .join("\n");
-
-  const objects: string[] = [];
-  objects.push("1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj");
-  objects.push("2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj");
-  objects.push(
-    "3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >> endobj"
-  );
-  objects.push("4 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> endobj");
-
-  const stream = `BT /F1 11 Tf 0 g\n${textCommands}\nET`;
-  objects.push(`5 0 obj << /Length ${Buffer.byteLength(stream, "utf8")} >> stream\n${stream}\nendstream endobj`);
-
-  let pdf = "%PDF-1.4\n";
-  const offsets = [0];
-
-  for (const obj of objects) {
-    offsets.push(Buffer.byteLength(pdf, "utf8"));
-    pdf += `${obj}\n`;
-  }
-
-  const xrefStart = Buffer.byteLength(pdf, "utf8");
-  pdf += `xref\n0 ${objects.length + 1}\n`;
-  pdf += "0000000000 65535 f \n";
-  for (let i = 1; i <= objects.length; i += 1) {
-    pdf += `${String(offsets[i]).padStart(10, "0")} 00000 n \n`;
-  }
-
-  pdf += `trailer << /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xrefStart}\n%%EOF`;
-  return Buffer.from(pdf, "utf8");
+function presentCase(record) {
+  return {
+    id: String(record._id),
+    name: record.name,
+    email: record.email,
+    description: record.description,
+    posts: record.posts.map(post => ({
+      id: String(post._id), url: post.url, account: post.account,
+      timestamps: post.timestamps, status: post.status, reference: post.reference,
+    })),
+    scan: record.scan,
+    ncrpAcknowledgement: record.ncrpAcknowledgement,
+    updatedAt: record.updatedAt,
+  };
 }
 
-function buildEvidenceList(req: Request) {
-  const files = Array.isArray(req.files) ? req.files : [];
-  const links = parseJsonField(req.body.evidenceLinks, []);
-  const evidenceMeta = parseJsonField(req.body.evidenceMeta, {});
-  const platform = normalizeText(req.body.platform) || "Unknown";
-
-  const fileEvidence = files.map((file, index) => {
-    const meta = evidenceMeta?.files?.[index] || {};
-    return {
-      sourceType: "file",
-      fileType: normalizeText(file.mimetype),
-      fileName: normalizeText(file.originalname),
-      fileUrl: `/uploads/complaints/${normalizeText(file.filename)}`,
-      link: "",
-      platform: normalizeText(meta.platform) || platform,
-      timestamp: normalizeText(meta.timestamp) || new Date().toISOString(),
-      description: normalizeText(meta.description) || "",
-    };
-  });
-
-  const linkEvidence = Array.isArray(links)
-    ? links
-        .map((item, index) => {
-          if (!item) return null;
-          const normalizedLink = normalizeText(typeof item === "string" ? item : item.url);
-          if (!normalizedLink) return null;
-          const meta = evidenceMeta?.links?.[index] || item || {};
-          return {
-            sourceType: "link",
-            fileType: "url",
-            fileName: "",
-            fileUrl: "",
-            link: normalizedLink,
-            platform: normalizeText(meta.platform) || platform,
-            timestamp: normalizeText(meta.timestamp) || new Date().toISOString(),
-            description: normalizeText(meta.description) || "",
-          };
-        })
-        .filter(Boolean)
-    : [];
-
-  return [...fileEvidence, ...linkEvidence];
+export function caseDatabase(req: Request, res: Response, next: NextFunction) {
+  if (!isDatabaseReady()) {
+    res.status(503).json({ message: "Private case storage is temporarily unavailable." });
+    return;
+  }
+  next();
 }
 
-async function generateComplaintDraft(req: Request, res: Response, next: NextFunction) {
+export async function listCases(req: Request, res: Response, next: NextFunction) {
   try {
-    const description = normalizeText(req.body.description);
-    if (!description || description.length < 20) {
-      res.status(400);
-      throw new Error("Please provide a detailed description (at least 20 characters).");
-    }
-
-    const input = {
-      issueType: normalizeText(req.body.issueType),
-      description,
-      platform: normalizeText(req.body.platform) || "Unknown",
-      name: normalizeText(req.body.name),
-      email: normalizeText(req.body.email),
-      evidence: parseJsonField(req.body.evidencePreview, []),
-    };
-
-    const generated = await buildComplaintDraft(input);
-    const impact = buildImpactScore(description);
-    const emotional = buildEmotionalRisk(description);
-    res.status(200).json({
-      success: true,
-      complaintType: generated.complaintType,
-      aiComplaint: generated.draft,
-      recommendedActions: generated.recommendedActions,
-      impact,
-      emotionalRisk: emotional.emotionalRisk,
-      priority: buildComplaintPriority(emotional.emotionalRisk, impact),
-    });
+    const records = await Complaint.find({ ownerId: res.locals.ownerId }).sort({ updatedAt: -1 })
+      .select("description posts.url updatedAt");
+    res.json({ cases: records.map(record => ({
+      id: String(record._id), label: record.posts[0]?.url || record.description.slice(0, 100), updatedAt: record.updatedAt,
+    })) });
   } catch (error) {
     next(error);
   }
 }
 
-async function submitComplaint(req: Request, res: Response, next: NextFunction) {
-  const uploadedFiles = Array.isArray(req.files) ? req.files : [];
-
+export async function createCase(req: Request, res: Response, next: NextFunction) {
   try {
-    if (!isDatabaseReady()) {
-      res.status(503);
-      throw new Error("Database is temporarily unavailable. Complaint drafting still works, but complaint storage is offline right now.");
-    }
+    const description = field(req.body?.description, 3000);
+    if (!description) fail(400, "Describe what happened.");
+    const scan = readToken("scan", req.body?.scanToken);
+    if (req.body?.scanToken && !scan) fail(400, "This scan reference is invalid or expired. Run a new scan or save the case without it.");
+    const posts = field(req.body?.url, 2048) ? [postFields(req.body)] : [];
+    if (!posts.length && !scan) fail(400, "Provide a post URL or start from a completed media check.");
+    const owner = await User.findById(res.locals.ownerId).select("name email");
+    if (!owner) fail(401, "Sign in again to create a case.");
 
-    const name = normalizeText(req.body.name);
-    const email = normalizeText(req.body.email);
-    const description = normalizeText(req.body.description);
-    const platform = normalizeText(req.body.platform) || "Unknown";
-    const issueType = normalizeText(req.body.issueType);
-
-    if (!name || !email || !description) {
-      res.status(400);
-      throw new Error("Name, email, and description are required.");
-    }
-
-    const evidence = buildEvidenceList(req);
-    const impact = buildImpactScore(description);
-    const emotional = buildEmotionalRisk(description);
-    const priority = buildComplaintPriority(emotional.emotionalRisk, impact);
-
-    const generated = await buildComplaintDraft({
-      issueType,
-      description,
-      platform,
-      name,
-      email,
-      evidence,
+    const record = await Complaint.create({
+      ownerId: owner._id, name: owner.name, email: owner.email,
+      description, posts, scan: scan || undefined, complaintType: "Image, video or likeness misuse",
     });
-
-    const complaint = await Complaint.create({
-      name,
-      email,
-      description,
-      complaintType: generated.complaintType || classifyByKeywords({ description, platform, issueType }),
-      platform,
-      severity: generated?.draft?.severity || "Medium",
-      priority,
-      emotionalRisk: emotional.emotionalRisk,
-      aiComplaint: generated.draft,
-      recommendations: generated.recommendedActions || [],
-      evidence,
-    });
-
-    res.status(201).json({
-      success: true,
-      message: "Complaint submitted successfully.",
-      complaint,
-      aiComplaint: generated.draft,
-      recommendedActions: generated.recommendedActions,
-      impact,
-      emotionalRisk: emotional.emotionalRisk,
-      priority,
-    });
+    res.status(201).json(presentCase(record));
   } catch (error) {
-    // Cleanup files if save fails.
-    await Promise.all(
-      uploadedFiles.map(async (file) => {
-        try {
-          await fs.unlink(file.path);
-        } catch {
-          return null;
-        }
-        return null;
-      })
+    next(error);
+  }
+}
+
+export async function getCase(req: Request, res: Response, next: NextFunction) {
+  try {
+    const record = await Complaint.findOne(ownedCase(req, res));
+    if (!record) fail(404, "Case not found.");
+    res.json(presentCase(record));
+  } catch (error) {
+    next(error);
+  }
+}
+
+export async function updateCase(req: Request, res: Response, next: NextFunction) {
+  try {
+    const filter = ownedCase(req, res);
+    const description = field(req.body?.description, 3000);
+    if (!description) fail(400, "Describe what happened.");
+    const record = await Complaint.findOneAndUpdate(filter, { $set: { description } }, { new: true });
+    if (!record) fail(404, "Case not found.");
+    res.json(presentCase(record));
+  } catch (error) {
+    next(error);
+  }
+}
+
+export async function addCasePost(req: Request, res: Response, next: NextFunction) {
+  try {
+    const filter = ownedCase(req, res);
+    const post = postFields(req.body);
+    const record = await Complaint.findOneAndUpdate(
+      { ...filter, "posts.url": { $ne: post.url }, "posts.39": { $exists: false } },
+      { $push: { posts: post } },
+      { new: true, runValidators: true },
     );
-    next(error);
-  }
-}
-
-async function downloadComplaintPdf(req: Request, res: Response, next: NextFunction) {
-  try {
-    if (!isDatabaseReady()) {
-      res.status(503);
-      throw new Error("Database is temporarily unavailable. Complaint PDF download is offline right now.");
+    if (!record) {
+      if (!(await Complaint.exists(filter))) fail(404, "Case not found.");
+      fail(409, "This URL is already on the case or the case has reached 40 posts.");
     }
-
-    const complaint = await Complaint.findById(req.params.id).lean();
-    if (!complaint) {
-      res.status(404);
-      throw new Error("Complaint not found.");
-    }
-
-    const lines = [
-      "DeepTrust Complaint Summary",
-      `Generated At: ${new Date().toISOString()}`,
-      "",
-      `Name: ${complaint.name || "n/a"}`,
-      `Email: ${complaint.email || "n/a"}`,
-      `Type: ${complaint.complaintType || "n/a"}`,
-      `Platform: ${complaint.platform || "n/a"}`,
-      `Severity: ${complaint.severity || "n/a"}`,
-      "",
-      "Description:",
-      ...flattenLines(complaint.description || "n/a"),
-      "",
-      "AI Draft Title:",
-      ...flattenLines(complaint?.aiComplaint?.title || "n/a"),
-      "",
-      "AI Draft Body:",
-      ...flattenLines(complaint?.aiComplaint?.body || "n/a"),
-      "",
-      "Recommended Actions:",
-      ...(Array.isArray(complaint.recommendations) && complaint.recommendations.length
-        ? complaint.recommendations.map((item, index) => `${index + 1}. ${item}`)
-        : ["1. Preserve evidence and report through official channels."]),
-      "",
-      "Evidence:",
-      ...(Array.isArray(complaint.evidence) && complaint.evidence.length
-        ? complaint.evidence.map(
-            (item, index) =>
-              `${index + 1}. ${item.sourceType || "file"} | ${item.fileType || "n/a"} | ${
-                item.link || item.fileName || "n/a"
-              } | ${item.timestamp || "n/a"}`
-          )
-        : ["No evidence submitted."]),
-    ];
-
-    const pdfBuffer = buildSimplePdfBuffer(lines.slice(0, 42));
-    const safeName = String(complaint._id);
-
-    res.setHeader("Content-Type", "application/pdf");
-    res.setHeader("Content-Disposition", `attachment; filename=\"deeptrust-complaint-${safeName}.pdf\"`);
-    res.status(200).send(pdfBuffer);
+    res.json(presentCase(record));
   } catch (error) {
     next(error);
   }
 }
 
-export {
-  submitComplaint,
-  generateComplaintDraft,
-  downloadComplaintPdf,
-};
+export async function updateCasePost(req: Request, res: Response, next: NextFunction) {
+  try {
+    const filter = ownedCase(req, res);
+    if (!/^[a-f0-9]{24}$/i.test(String(req.params.postId))) fail(404, "Post not found.");
+    const status = field(req.body?.status, 12);
+    const currentStatus = field(req.body?.currentStatus, 12);
+    if (!statuses.includes(status) || !statuses.includes(currentStatus)) fail(400, "Choose a valid status.");
+    if (status !== currentStatus && req.body?.confirmed !== true) fail(400, "Confirm the status change.");
+    const record = await Complaint.findOneAndUpdate(
+      { ...filter, posts: { $elemMatch: { _id: req.params.postId, status: currentStatus } } },
+      { $set: {
+        "posts.$.status": status,
+        "posts.$.reference": field(req.body?.reference, 250),
+        "posts.$.account": field(req.body?.account, 200),
+        "posts.$.timestamps": field(req.body?.timestamps, 250),
+      } },
+      { new: true, runValidators: true },
+    );
+    if (!record) {
+      if (!(await Complaint.exists({ ...filter, "posts._id": req.params.postId }))) fail(404, "Post not found.");
+      fail(409, "This post changed. Reopen the case and try again.");
+    }
+    res.json(presentCase(record));
+  } catch (error) {
+    next(error);
+  }
+}
+
+export async function saveNcrpAcknowledgement(req: Request, res: Response, next: NextFunction) {
+  try {
+    const filter = ownedCase(req, res);
+    const ncrpAcknowledgement = field(req.body?.acknowledgement, 120);
+    if (!ncrpAcknowledgement || req.body?.filedOnPortal !== true) {
+      fail(400, "Confirm you filed on NCRP and enter the acknowledgement issued by the portal.");
+    }
+    const record = await Complaint.findOneAndUpdate(filter, { $set: { ncrpAcknowledgement } }, { new: true });
+    if (!record) fail(404, "Case not found.");
+    res.json(presentCase(record));
+  } catch (error) {
+    next(error);
+  }
+}
+
+export async function downloadComplaintPdf(req: Request, res: Response, next: NextFunction) {
+  try {
+    const record = await Complaint.findOne(ownedCase(req, res));
+    if (!record) fail(404, "Case not found.");
+    const scan = record.scan;
+    const lines = [
+      "DeepTrust - Private misuse report",
+      "Prepared for review. This PDF does not file a complaint.",
+      "", ...flattenLines(`Name: ${record.name}`), ...flattenLines(`Email: ${record.email}`), "",
+      "Incident", ...flattenLines(record.description), "",
+      "Post evidence",
+      ...record.posts.flatMap((post, index) => [
+        ...flattenLines(`${index === 0 ? "Original" : "Repost"}: ${post.url}`),
+        ...flattenLines([post.account, post.timestamps, post.status, post.reference].filter(Boolean).join(" | ")),
+      ]),
+      "", "Scan evidence",
+      ...(scan ? [
+        ...flattenLines(`${scan.kind} | Scan status: ${scan.status}`),
+        ...(typeof scan.score === "number" ? [`Estimated AI score: ${(scan.score * 100).toFixed(2)}%`] : []),
+        ...(scan.framesSampled ? [`Sampled video frames scored: ${scan.framesScanned ?? 0}/${scan.framesSampled}`] : []),
+        ...(scan.credentialDeclaration ? [`Content Credentials: ${scan.credentialDeclaration}`] : []),
+        ...flattenLines(scanLimits),
+      ] : ["No scan attached."]),
+      "", ...(record.ncrpAcknowledgement
+        ? flattenLines(`NCRP acknowledgement entered by user: ${record.ncrpAcknowledgement}`)
+        : ["No NCRP acknowledgement recorded."]),
+    ];
+    res.attachment("deeptrust-private-case.pdf").type("application/pdf").send(buildSimplePdfBuffer(lines));
+  } catch (error) {
+    next(error);
+  }
+}

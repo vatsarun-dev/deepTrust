@@ -2,6 +2,26 @@ import mongoose from "mongoose";
 
 const complaintSchema = new mongoose.Schema(
   {
+    ownerId: { type: mongoose.Schema.Types.ObjectId, ref: "User", index: true },
+    posts: [{
+      url: { type: String, required: true },
+      account: { type: String, default: "" },
+      timestamps: { type: String, default: "" },
+      status: { type: String, enum: ["Draft", "Submitted", "Removed", "Rejected"], default: "Draft" },
+      reference: { type: String, default: "" },
+    }],
+    scan: {
+      type: new mongoose.Schema({
+        kind: { type: String, enum: ["image", "video"] },
+        status: String,
+        score: Number,
+        framesScanned: Number,
+        framesSampled: Number,
+        credentialDeclaration: String,
+      }, { _id: false }),
+      default: undefined,
+    },
+    ncrpAcknowledgement: { type: String, default: "" },
     name: {
       type: String,
       required: true,

@@ -5,7 +5,7 @@ import { useAppContext } from "../context/AppContext.tsx";
 const navItems = [
   { label: "Story", href: "/" },
   { label: "Check", href: "/check" },
-  { label: "Complaint", href: "/complaint" },
+  { label: "Report misuse", href: "/complaint" },
   { label: "Auth", href: "/auth" },
 ];
 

@@ -2,6 +2,7 @@ import type { Request, Response, NextFunction } from "express";
 import crypto from "crypto";
 import User from "../models/User.js";
 import { isDatabaseReady } from "../config/db.js";
+import { signToken } from "../services/signedToken.js";
 
 const PASSWORD_KEYLEN = 64;
 
@@ -76,16 +77,20 @@ async function signup(req: Request, res: Response, next: NextFunction) {
       throw new Error("An account with this email already exists.");
     }
 
-    const user = await User.create({
+    const user = new User({
       name,
       email,
       passwordHash: hashPassword(password),
     });
+    const token = signToken("session", String(user._id), 12 * 60 * 60 * 1000);
+    await user.save();
 
+    res.set("Cache-Control", "no-store");
     res.status(201).json({
       success: true,
       message: "Account created successfully.",
       user: formatUser(user),
+      token,
     });
   } catch (error) {
     next(error);
@@ -111,10 +116,12 @@ async function login(req: Request, res: Response, next: NextFunction) {
       throw new Error("Invalid email or password.");
     }
 
-    res.status(200).json({
+    const token = signToken("session", String(user._id), 12 * 60 * 60 * 1000);
+    res.set("Cache-Control", "no-store").status(200).json({
       success: true,
       message: "Login successful.",
       user: formatUser(user),
+      token,
     });
   } catch (error) {
     next(error);

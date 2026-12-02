@@ -8,6 +8,7 @@ export interface Evidence {
 }
 
 export interface AnalysisResult {
+  reportScanToken?: string;
   claimText: string;
   hasImage: boolean;
   hasMedia: boolean;
@@ -45,12 +46,6 @@ export interface AnalysisResult {
   claimMediaConsistency?: { status: string; reason: string };
   explanation?: { text: string | null };
   nextSteps?: string[];
-}
-
-export interface ComplaintDraft {
-  complaintType?: string;
-  aiComplaint?: { title?: string; body?: string; severity?: string };
-  recommendedActions?: string[];
 }
 
 export interface ReputationReport {
