@@ -17,7 +17,7 @@ npm.cmd --prefix backend run dev
 npm.cmd --prefix frontend run dev
 ```
 
-Open the Vite address printed in the terminal and navigate to /check. Vite proxies API requests to localhost:5000. On macOS/Linux use `cp .env.example .env`, `python3 -m venv .venv`, `source .venv/bin/activate`, then `python -m pip install -r requirements.txt`. In production set VITE_API_URL at frontend build time to your updated backend. The existing Netlify configuration points to the original hosted backend.
+Open the Vite address printed in the terminal and navigate to /check. Vite proxies API requests to `http://127.0.0.1:5000` by default. If it cannot reach the backend, check `http://127.0.0.1:5000/api/health` and confirm the backend process is running. If the backend uses a different port, set `VITE_API_URL` in `frontend/.env` and restart Vite. On macOS/Linux use `cp .env.example .env`, `python3 -m venv .venv`, `source .venv/bin/activate`, then `python -m pip install -r requirements.txt`. In production set VITE_API_URL at frontend build time to your updated backend. The existing Netlify configuration points to the original hosted backend.
 
 ## Configure features in backend/.env
 - **News verification:** set TVLY_API_KEY (or TAVILY_API_KEY), OPENROUTER_API_KEY, and optionally OPENROUTER_MODEL to a model available on your account. Restart the backend. Each claim triggers one Tavily search, then OpenRouter receives up to five source excerpts. Check the linked sources and their dates. Citation ID checks cannot establish that a conclusion follows from an excerpt.
