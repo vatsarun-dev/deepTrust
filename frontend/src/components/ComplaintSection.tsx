@@ -375,7 +375,7 @@ function ComplaintSection() {
               <h3 className="text-2xl font-semibold uppercase text-white">
                 {generated?.aiComplaint?.title || complaintDraft?.aiComplaint?.title || "AI Complaint Draft"}
               </h3>
-              <p className="rounded-[1rem] border border-white/10 bg-black/25 px-4 py-4 text-sm leading-7 text-white/78">
+              <p className="whitespace-pre-wrap rounded-[1rem] border border-white/10 bg-black/25 px-4 py-4 text-sm leading-7 text-white/78">
                 {generated?.aiComplaint?.body ||
                   complaintDraft?.aiComplaint?.body ||
                   "Generate draft to preview structured complaint text."}

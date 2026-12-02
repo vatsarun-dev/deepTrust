@@ -7,7 +7,6 @@ import CheckSection from "../components/CheckSection.tsx";
 import ComplaintSection from "../components/ComplaintSection.tsx";
 import TrendingFakeSection from "../components/TrendingFakeSection.tsx";
 import SimulatorSection from "../components/SimulatorSection.tsx";
-import ReputationProtectorSection from "../components/ReputationProtectorSection.tsx";
 
 function Home() {
   return (
@@ -20,7 +19,6 @@ function Home() {
       <TrendingFakeSection />
       <CheckSection />
       <SimulatorSection />
-      <ReputationProtectorSection />
       <ComplaintSection />
     </main>
   );

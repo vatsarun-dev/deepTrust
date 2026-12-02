@@ -14,6 +14,7 @@ export interface AnalysisResult {
   answer?: string;
   claimVerification: {
     summary: string;
+    explanation?: { simple?: string; technical?: string; advice?: string } | null;
     verdict: string;
     mode?: string;
     confidence?: number | null;
@@ -42,7 +43,7 @@ export interface AnalysisResult {
     };
   };
   claimMediaConsistency?: { status: string; reason: string };
-  explanation?: { text: string };
+  explanation?: { text: string | null };
   nextSteps?: string[];
 }
 

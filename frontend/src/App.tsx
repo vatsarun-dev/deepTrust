@@ -1,11 +1,10 @@
-import { Routes, Route } from "react-router-dom";
+import { Navigate, Routes, Route } from "react-router-dom";
 import Navbar from "./components/Navbar.tsx";
 import Footer from "./components/Footer.tsx";
 import Home from "./pages/Home.tsx";
 import CheckPage from "./pages/CheckPage.tsx";
 import ComplaintPage from "./pages/ComplaintPage.tsx";
 import AuthPage from "./pages/AuthPage.tsx";
-import ReputationPage from "./pages/ReputationPage.tsx";
 
 function App() {
   return (
@@ -15,7 +14,7 @@ function App() {
       <Routes>
         <Route path="/" element={<Home />} />
         <Route path="/check" element={<CheckPage />} />
-        <Route path="/reputation" element={<ReputationPage />} />
+        <Route path="/reputation" element={<Navigate to="/" replace />} />
         <Route path="/complaint" element={<ComplaintPage />} />
         <Route path="/auth" element={<AuthPage />} />
       </Routes>

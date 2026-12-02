@@ -83,6 +83,38 @@ h6 {
   transform: scale(1.05);
 }
 
+.dt-image-scan {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: rgb(0 0 0 / 18%);
+}
+
+.dt-image-scan::after {
+  position: absolute;
+  inset: 0;
+  content: "";
+  background: linear-gradient(
+    to bottom,
+    transparent 70%,
+    rgb(255 59 59 / 36%) calc(100% - 2px),
+    #ffada3 calc(100% - 2px)
+  );
+  animation: dt-image-sweep 1.8s linear infinite;
+}
+
+@keyframes dt-image-sweep {
+  from { transform: translateY(-100%); }
+  to { transform: translateY(30%); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dt-image-scan::after {
+    animation: none;
+    transform: translateY(-50%);
+  }
+}
+
 @media (min-width: 768px) {
   .dt-section {
     padding: 7rem 2rem;

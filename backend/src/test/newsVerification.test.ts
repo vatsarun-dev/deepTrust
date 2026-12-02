@@ -8,7 +8,13 @@ function mockProviders(citations, results = [{ title: "Official record", content
   async function request(url, options) {
     calls.push({ url, body: JSON.parse(options.body) });
     if (url.includes("tavily")) return Response.json({ results });
-    return Response.json({ choices: [{ message: { content: JSON.stringify({ verdict: "TRUE", summary: "The record confirms the vote [E1].", citations }) } }] });
+    return Response.json({ choices: [{ message: { content: JSON.stringify({
+      verdict: "TRUE",
+      summary: "The record confirms the vote [E1].",
+      technical: "The official record supports the date [E1].",
+      advice: "Read the full council record before sharing the claim [E1].",
+      citations,
+    }) } }] });
   }
   return { request, calls };
 }
@@ -16,6 +22,11 @@ test("search precedes inference and the model receives retrieved excerpts", asyn
   const { request, calls } = mockProviders(["E1"]);
   const result = await verifyNews("The council voted on Tuesday.", { request, env });
   assert.equal(result.verdict, "TRUE");
+  assert.deepEqual(result.explanation, {
+    simple: "The record confirms the vote [E1].",
+    technical: "The official record supports the date [E1].",
+    advice: "Read the full council record before sharing the claim [E1].",
+  });
   assert.equal(calls.length, 2);
   assert.match(JSON.stringify(calls[1].body), /example.org\/record/);
 });

@@ -36,12 +36,7 @@ function unverifiedWithoutClaim() {
 }
 
 function selectExplanation(claimVerification, mode) {
-  const normalized = clean(mode).toLowerCase();
-  if (normalized === "technical") return claimVerification.explanation?.technical || claimVerification.summary;
-  if (normalized === "advice" || normalized === "legal") {
-    return claimVerification.recommendedNextSteps?.join(" ") || claimVerification.summary;
-  }
-  return claimVerification.explanation?.simple || claimVerification.summary;
+  return claimVerification.explanation?.[mode] || null;
 }
 
 function consistencyFor(claimText, claimVerification, mediaVerification) {
@@ -104,7 +99,10 @@ async function analyzeContent(req: Request, res: Response, next: NextFunction) {
     ]);
     const mediaVerification = mediaResult && { ...mediaResult, type: mediaResult.mediaType };
     const claimMediaConsistency = consistencyFor(text, claimVerification, mediaVerification);
-    const explanationMode = clean(req.body?.explanationMode).toLowerCase() || "simple";
+    const requestedMode = clean(req.body?.explanationMode).toLowerCase();
+    const explanationMode = requestedMode === "legal" ? "advice"
+      : ["technical", "advice"].includes(requestedMode) ? requestedMode : "simple";
+    const explanationText = selectExplanation(claimVerification, explanationMode);
     const isDegraded = claimVerification.mode === "unavailable";
     const response = {
       success: true,
@@ -124,13 +122,13 @@ async function analyzeContent(req: Request, res: Response, next: NextFunction) {
       limitations: claimVerification.limitations || [],
       explanation: {
         mode: explanationMode,
-        text: selectExplanation(claimVerification, explanationMode),
+        text: explanationText,
       },
       nextSteps: "recommendedNextSteps" in claimVerification ? claimVerification.recommendedNextSteps : [],
       // Compatibility fields for older consumers of this endpoint.
       verdictStatus: claimVerification.verdict,
       confidence: claimVerification.confidence,
-      explanationText: selectExplanation(claimVerification, explanationMode),
+      explanationText,
       sources: claimVerification.evidence || [],
       source: text ? "tavily-openrouter" : "media-forensics",
     };

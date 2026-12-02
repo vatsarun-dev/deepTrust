@@ -5,6 +5,7 @@ import { useForm } from "react-hook-form";
 import { gsap } from "gsap";
 import { useAppContext } from "../context/AppContext.tsx";
 import ExplanationModeSwitcher from "./ExplanationModeSwitcher.tsx";
+import ImageGuidance from "./ImageGuidance.tsx";
 
 const API_BASE_URL = import.meta.env.VITE_API_URL || "";
 const checkModes = ["News", "Image", "Video"] as const;
@@ -173,6 +174,7 @@ function CheckSection() {
     const text = mode === "News" ? data.text?.trim() || "" : "";
     const media = formats ? data.media?.[0] || null : null;
     setApiError("");
+    if (mode === "Image") setAnalysisResult(null);
     setImageTraceResult(null);
     setDefenseKit(null);
     setLocalLoading(true);
@@ -264,13 +266,20 @@ function CheckSection() {
 
   const claim = analysisResult?.claimVerification;
   const media = analysisResult?.mediaVerification;
+  const imageScan = mode === "Image" ? media?.visualScan : undefined;
+  const imageScore = imageScan?.status === "completed" ? imageScan.score : undefined;
+  const imageVerdict = typeof imageScore === "number"
+    ? imageScore > 0.5 ? "Likely AI-generated" : "Likely not AI-generated"
+    : "AI verdict unavailable";
   const isGeneralAnswer = ["direct", "rag", "researched", "web_research", "research"].includes(claim?.mode ?? "");
   const isAgentUnavailable = claim?.mode === "unavailable";
   const claimHeading = isGeneralAnswer ? "AI answer" : isAgentUnavailable ? "AI service" : "Claim verification";
   const claimStatus = isGeneralAnswer
     ? claim?.mode === "direct" ? "Direct answer" : "Researched answer"
     : isAgentUnavailable ? "AI unavailable" : label(claim?.verdict);
-  const claimSummary = isGeneralAnswer ? (analysisResult?.answer || claim?.summary) : claim?.summary;
+  const claimSummary = isGeneralAnswer ? (analysisResult?.answer || claim?.summary)
+    : claim?.explanation?.[explanationMode] || (explanationMode === "simple" || !claim?.explanation
+      ? claim?.summary : "This explanation is unavailable. Run the check again to retry.");
 
   return (
     <section ref={sectionRef} className="dt-section">
@@ -324,6 +333,7 @@ function CheckSection() {
               id="check-media"
               type="file"
               accept={formats.accept}
+              disabled={localLoading || traceLoading}
               className="mb-3 block w-full rounded-[1rem] border border-dashed border-white/15 bg-black/25 px-4 py-4 text-sm text-white/60 file:mr-4 file:rounded-full file:border-0 file:bg-[var(--accent)] file:px-4 file:py-2 file:text-white"
               {...mediaRegistration}
               onChange={(event) => {
@@ -338,7 +348,10 @@ function CheckSection() {
             {previewUrl && lastMediaFile ? (
               <div className="mb-5 rounded-[1rem] border border-white/10 bg-black/20 p-3">
                 {isImage(lastMediaFile) ? (
-                  <img src={previewUrl} alt="Selected upload preview" className="max-h-48 w-full rounded-[0.7rem] object-contain" />
+                  <div className="relative mx-auto w-fit max-w-full overflow-hidden rounded-[0.7rem]">
+                    <img src={previewUrl} alt="Selected upload preview" className="block max-h-48 max-w-full object-contain" />
+                    {mode === "Image" && localLoading && <span aria-hidden="true" className="dt-image-scan" />}
+                  </div>
                 ) : (
                   <video src={previewUrl} controls className="max-h-48 w-full rounded-[0.7rem]" />
                 )}
@@ -389,7 +402,20 @@ function CheckSection() {
                   </>}
                   <p>{provenanceSummary(media.provenance.c2pa)}</p>
                 </div>}
-                {media?.visualScan && <div className="space-y-2 rounded-[1.25rem] border border-white/10 p-4">
+                {imageScan ? (
+                  <div className="space-y-2 rounded-[1.25rem] border border-white/10 p-4">
+                    <h3 className="font-semibold">{imageVerdict}</h3>
+                    {typeof imageScore === "number" ? (
+                      <p className="flex flex-wrap items-baseline gap-x-2">
+                        <span>Estimated AI score</span>
+                        <strong className="tabular-nums">{new Intl.NumberFormat(undefined, { style: "percent", maximumFractionDigits: 2 }).format(imageScore)}</strong>
+                      </p>
+                    ) : (
+                      <p>{imageScan.status === "completed" ? "The scan returned no score." : scanMessages[imageScan.status]}</p>
+                    )}
+                    {typeof imageScore === "number" && imageScore > 0.5 && <ImageGuidance score={imageScore} />}
+                  </div>
+                ) : media?.visualScan && <div className="space-y-2 rounded-[1.25rem] border border-white/10 p-4">
                   <h3 className="font-semibold">Optional Sightengine scan</h3>
                   {(media.visualScan.failures?.length ? media.visualScan.failures : [media.visualScan.status])
                     .map(status => <p key={status}>{scanMessages[status]}</p>)}
@@ -405,11 +431,6 @@ function CheckSection() {
                 {media?.url ? <a href={media.url} target="_blank" rel="noreferrer" className="text-sm text-[var(--accent)] underline">Open securely stored media</a> : null}
                 {media?.uploadError ? <p className="text-xs text-white/45">Media storage: {media.uploadError}</p> : null}
 
-                {analysisResult.claimText && analysisResult.explanation?.text !== claimSummary && <div>
-                  <p className="text-xs uppercase tracking-[0.24em] text-white/45">Why?</p>
-                  <p className="mt-2 text-sm leading-7 text-white/74">{analysisResult.explanation?.text}</p>
-                </div>}
-
                 {claim?.claimBreakdown?.length ? (
                   <div className="space-y-2">
                     <p className="text-xs uppercase tracking-[0.24em] text-white/45">Claim breakdown</p>
@@ -420,7 +441,7 @@ function CheckSection() {
                 <EvidenceList title="Evidence" items={claim?.evidence} />
 
                 {claim?.uncertainties?.length ? <div><p className="text-xs uppercase tracking-[0.24em] text-white/45">Uncertainties</p><p className="mt-2 text-sm leading-6 text-white/65">{claim.uncertainties.join(" ")}</p></div> : null}
-                {analysisResult.nextSteps?.length ? <div className="space-y-2"><p className="text-xs uppercase tracking-[0.24em] text-white/45">What should I do next?</p>{analysisResult.nextSteps.map((step, index) => <p key={`${step}-${index}`} className="text-sm leading-6 text-white/72">{index + 1}. {step}</p>)}</div> : null}
+                {mode !== "Image" && analysisResult.nextSteps?.length ? <div className="space-y-2"><p className="text-xs uppercase tracking-[0.24em] text-white/45">What should I do next?</p>{analysisResult.nextSteps.map((step, index) => <p key={`${step}-${index}`} className="text-sm leading-6 text-white/72">{index + 1}. {step}</p>)}</div> : null}
 
                 <div className="flex flex-wrap gap-3">
                   {analysisResult.claimText && <button type="button" className="dt-button" onClick={handleDefenseKit}>{defenseLoading ? "Generating..." : "Generate defense kit"}</button>}
