@@ -74,6 +74,14 @@ function fileSize(bytes) {
   return `${(bytes / 1024 / 1024).toFixed(bytes > 1024 * 1024 ? 1 : 2)} MB`;
 }
 
+function SynthIdLink() {
+  return (
+    <a className="text-sm font-medium text-white underline underline-offset-4" href="https://synthid.com/" target="_blank" rel="noopener noreferrer">
+      Open Google SynthID Detector (new tab)
+    </a>
+  );
+}
+
 function EvidenceList({ items, title }: { items?: Evidence[]; title: string }) {
   if (!items?.length) return null;
   return (
@@ -350,6 +358,10 @@ function CheckSection() {
               <input type="checkbox" checked={externalScan} onChange={event => setExternalScan(event.target.checked)} />
               Send {mode === "Image" ? "this image" : "sampled video frames"} to Sightengine for an optional visual check.
             </label>}
+            <div className="mb-4 space-y-1 rounded-xl border border-white/10 bg-black/20 p-3">
+              <SynthIdLink />
+              <p className="text-xs leading-5 text-white/65">To check for a SynthID watermark, upload the original {mode === "Image" ? "image" : "video"} on Google’s site.</p>
+            </div>
             </>}
             {apiError ? <p className="mb-4 text-sm text-[var(--accent)]">{apiError}</p> : null}
             {mode && <button disabled={localLoading} type="submit" className="dt-button w-full">{localLoading ? "Verifying evidence..." : mode === "News" ? "Verify news claim" : `Check ${mode.toLowerCase()}`}</button>}
@@ -386,8 +398,11 @@ function CheckSection() {
                   {media.provenance.c2pa.source === "browser" && <p className="text-sm">Checked locally in this browser.</p>}
                   {media.provenance.c2pa.signer && <p>Reported signer · {media.provenance.c2pa.signer}</p>}
                   <p>{media.explanation}</p>
-                  <p><a className="underline" href="https://synthid.com/" target="_blank" rel="noreferrer">Check for a SynthID watermark with Google</a></p>
-                  <p className="text-sm">Upload a copy there to run the watermark check. Google receives the file when you upload it.</p>
+                </div>}
+                {media && <div className="space-y-2 rounded-[1.25rem] border border-white/10 p-4">
+                  <h3 className="font-semibold">SynthID watermark</h3>
+                  <p className="text-sm text-white/70">Not checked in DeepTrust. Upload the original file on Google’s site to see the result there.</p>
+                  <SynthIdLink />
                 </div>}
                 {media?.visualScan && <div className="space-y-2 rounded-[1.25rem] border border-white/10 p-4">
                   <h3 className="font-semibold">Optional Sightengine scan</h3>
