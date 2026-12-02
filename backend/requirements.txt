@@ -1,0 +1,2 @@
+c2pa-python==0.39.0
+Pillow>=11,<13
