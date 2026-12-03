@@ -10,6 +10,7 @@ import { Link } from "react-router-dom";
 
 const API_BASE_URL = import.meta.env.VITE_API_URL || "";
 const ANALYSIS_TIMEOUT_MS = 90_000;
+const VIDEO_UPLOAD_IDLE_MS = 45_000;
 const BROWSER_CREDENTIAL_TIMEOUT_MS = 8_000;
 const checkModes = ["News", "Image", "Video"] as const;
 type CheckMode = typeof checkModes[number];
@@ -60,13 +61,50 @@ function confidenceColor(value) {
 }
 
 async function jsonResponse(response) {
-  const text = await response.text();
+  return parseResponse(await response.text());
+}
+
+function parseResponse(text: string) {
   if (!text.trim()) return null;
   try {
     return JSON.parse(text);
   } catch {
     return null;
   }
+}
+
+function uploadVideo(body: FormData, onStatus: (status: string) => void) {
+  return new Promise<{ ok: boolean; status: number; result: ReturnType<typeof parseResponse> }>((resolve, reject) => {
+    const request = new XMLHttpRequest();
+    let timer: number | undefined;
+    const setDeadline = (milliseconds: number, message: string) => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        reject(new Error(message));
+        request.abort();
+      }, milliseconds);
+    };
+    const waitForUpload = () => setDeadline(VIDEO_UPLOAD_IDLE_MS, "The video upload stalled. Check your connection and try again.");
+
+    request.open("POST", `${API_BASE_URL}/api/analyze`);
+    request.upload.onprogress = ({ loaded, total, lengthComputable }) => {
+      waitForUpload();
+      if (lengthComputable && total > 0) onStatus(`Uploading video… ${Math.floor(loaded / total * 100)}%`);
+    };
+    request.upload.onload = () => {
+      onStatus("Upload complete. Checking your video…");
+      setDeadline(ANALYSIS_TIMEOUT_MS, "The server did not finish checking the video in time. Please try again.");
+    };
+    request.onload = () => resolve({
+      ok: request.status >= 200 && request.status < 300,
+      status: request.status,
+      result: parseResponse(request.responseText),
+    });
+    request.onerror = () => reject(new Error("The connection to the video verification service was interrupted. Please try again."));
+    request.onloadend = () => window.clearTimeout(timer);
+    request.send(body);
+    waitForUpload();
+  });
 }
 
 async function readBrowserCredentials(file: File) {
@@ -120,6 +158,7 @@ function CheckSection() {
   const sectionRef = useRef<HTMLElement>(null);
   const [mode, setMode] = useState<CheckMode | null>(null);
   const [localLoading, setLocalLoading] = useState(false);
+  const [videoStatus, setVideoStatus] = useState("");
   const [traceLoading, setTraceLoading] = useState(false);
   const [defenseLoading, setDefenseLoading] = useState(false);
   const [apiError, setApiError] = useState("");
@@ -191,12 +230,13 @@ function CheckSection() {
     const text = mode === "News" ? data.text?.trim() || "" : "";
     const media = formats ? data.media?.[0] || null : null;
     setApiError("");
-    if (mode === "Image") setAnalysisResult(null);
+    if (mode === "Image" || mode === "Video") setAnalysisResult(null);
     setImageTraceResult(null);
     setDefenseKit(null);
     setLocalLoading(true);
     setLoading(true);
-    const signal = AbortSignal.timeout(ANALYSIS_TIMEOUT_MS);
+    const signal = mode === "Video" ? undefined : AbortSignal.timeout(ANALYSIS_TIMEOUT_MS);
+    if (mode === "Video") setVideoStatus("Uploading video…");
 
     try {
       const formData = new FormData();
@@ -205,9 +245,11 @@ function CheckSection() {
       if (media && externalScan) formData.append("externalScan", "true");
       formData.append("explanationMode", explanationMode);
 
-      const response = await fetch(`${API_BASE_URL}/api/analyze`, { method: "POST", body: formData, signal });
-      const result = await jsonResponse(response);
-      if (!response.ok) throw new Error(result?.message || `Analysis request failed (${response.status}).`);
+      const { ok, status, result } = mode === "Video"
+        ? await uploadVideo(formData, setVideoStatus)
+        : await fetch(`${API_BASE_URL}/api/analyze`, { method: "POST", body: formData, signal })
+          .then(async (response) => ({ ok: response.ok, status: response.status, result: await jsonResponse(response) }));
+      if (!ok) throw new Error(result?.message || `Analysis request failed (${status}).`);
       if (!result) {
         throw new Error(
           "The verification service returned an invalid response. Ensure the backend is running and VITE_API_URL points to it.",
@@ -229,8 +271,8 @@ function CheckSection() {
       setAnalysisResult({ ...result, claimText: text, hasMedia: Boolean(media), hasImage: isImage(media) });
       if (!media) setPreview(null);
     } catch (error) {
-      setApiError(signal.aborted
-        ? (mode === "Video" ? "The video check timed out. Try again with a shorter or smaller clip." : "The check timed out. Please try again.")
+      setApiError(signal?.aborted
+        ? "The check timed out. Please try again."
         : error.message || "Unable to analyze content right now.");
       setAnalysisResult(null);
     } finally {
@@ -477,7 +519,7 @@ function CheckSection() {
                 {defenseKit ? <div className="space-y-3 rounded-[1.5rem] border border-white/10 bg-black/20 p-5"><p className="text-xs uppercase tracking-[0.24em] text-white/42">Defense kit</p><p className="text-sm leading-7 text-white/74">{defenseKit.evidenceSummary}</p><p className="rounded-[1rem] border border-white/10 bg-white/5 p-4 text-sm leading-7 text-white/78">{defenseKit.complaintText}</p>{defenseKit.actions?.map((item, index) => <p key={`${item}-${index}`} className="text-sm text-white/72">{index + 1}. {item}</p>)}</div> : null}
                 {imageTraceResult ? <div className="space-y-3 rounded-[1.5rem] border border-white/10 bg-black/20 p-5"><p className="text-xs uppercase tracking-[0.24em] text-white/42">Related web search</p><p className="text-sm leading-7 text-white/68">{imageTraceResult.note}</p>{imageTraceResult.similarResults?.map((item) => <a key={item.url} href={item.url} target="_blank" rel="noreferrer" className="block rounded-[1rem] border border-white/10 bg-white/5 px-4 py-3 text-sm text-white/75">{item.title || item.url}</a>)}</div> : null}
               </div>
-            ) : <p className="text-sm text-white/55">Checking {mode === "News" ? "your claim" : `your ${mode.toLowerCase()}`}…</p>}
+            ) : <p className="text-sm text-white/55">{mode === "Video" ? videoStatus : mode === "News" ? "Checking your claim…" : "Checking your image…"}</p>}
           </div>}
         </div>
       </div>
