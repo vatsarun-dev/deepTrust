@@ -27,7 +27,10 @@ function classifyFailure(http: number | undefined, type: string | undefined): Sc
   return "provider_failure";
 }
 
-async function scanImage(input: string | { path?: string; buffer?: Buffer; mimetype?: string; originalname?: string }): Promise<ImageScan> {
+async function scanImage(
+  input: string | { path?: string; buffer?: Buffer; mimetype?: string; originalname?: string },
+  signal = AbortSignal.timeout(15_000),
+): Promise<ImageScan> {
   const file = typeof input === "string" ? { path: input, mimetype: "image/jpeg" } : input;
   try {
     if ((file.buffer?.length ?? (await fs.stat(file.path!)).size) > imageLimit) return { status: "unsupported_media" };
@@ -43,6 +46,7 @@ async function scanImage(input: string | { path?: string; buffer?: Buffer; mimet
     const response = await axios.post(endpoint, form, {
       headers: form.getHeaders(),
       timeout: 15000,
+      signal,
       maxRedirects: 0,
       maxBodyLength: imageLimit + 16384,
       maxContentLength: 1024 * 1024,
@@ -54,7 +58,7 @@ async function scanImage(input: string | { path?: string; buffer?: Buffer; mimet
     if (!Number.isFinite(score) || score < 0 || score > 1) return { status: "provider_failure" };
     return { status: "completed", score };
   } catch (error) {
-    if (axios.isAxiosError(error) && ["ECONNABORTED", "ETIMEDOUT"].includes(error.code || "")) return { status: "timeout" };
+    if (signal.aborted || (axios.isAxiosError(error) && ["ECONNABORTED", "ETIMEDOUT"].includes(error.code || ""))) return { status: "timeout" };
     return { status: "provider_failure" };
   }
 }

@@ -9,6 +9,8 @@ import ImageGuidance from "./ImageGuidance.tsx";
 import { Link } from "react-router-dom";
 
 const API_BASE_URL = import.meta.env.VITE_API_URL || "";
+const ANALYSIS_TIMEOUT_MS = 90_000;
+const BROWSER_CREDENTIAL_TIMEOUT_MS = 8_000;
 const checkModes = ["News", "Image", "Video"] as const;
 type CheckMode = typeof checkModes[number];
 const uploadFormats = {
@@ -64,6 +66,20 @@ async function jsonResponse(response) {
     return JSON.parse(text);
   } catch {
     return null;
+  }
+}
+
+async function readBrowserCredentials(file: File) {
+  let timeout: number | undefined;
+  try {
+    return await Promise.race([
+      import("../browserCredentials").then(({ checkBrowserCredentials }) => checkBrowserCredentials(file)),
+      new Promise<undefined>((resolve) => {
+        timeout = window.setTimeout(resolve, BROWSER_CREDENTIAL_TIMEOUT_MS);
+      }),
+    ]);
+  } finally {
+    window.clearTimeout(timeout);
   }
 }
 
@@ -180,6 +196,7 @@ function CheckSection() {
     setDefenseKit(null);
     setLocalLoading(true);
     setLoading(true);
+    const signal = AbortSignal.timeout(ANALYSIS_TIMEOUT_MS);
 
     try {
       const formData = new FormData();
@@ -188,7 +205,7 @@ function CheckSection() {
       if (media && externalScan) formData.append("externalScan", "true");
       formData.append("explanationMode", explanationMode);
 
-      const response = await fetch(`${API_BASE_URL}/api/analyze`, { method: "POST", body: formData });
+      const response = await fetch(`${API_BASE_URL}/api/analyze`, { method: "POST", body: formData, signal });
       const result = await jsonResponse(response);
       if (!response.ok) throw new Error(result?.message || `Analysis request failed (${response.status}).`);
       if (!result) {
@@ -202,8 +219,8 @@ function CheckSection() {
       const provenance = result.mediaVerification?.provenance;
       if (media && provenance?.browserFallback !== false && ["interpreter_missing", "package_missing", "runtime_blocked", "verification_failed"].includes(provenance?.c2pa?.status)) {
         try {
-          const { checkBrowserCredentials } = await import("../browserCredentials");
-          provenance.c2pa = await checkBrowserCredentials(media);
+          const credentials = await readBrowserCredentials(media);
+          if (credentials) provenance.c2pa = credentials;
         } catch {
           // Keep the server outcome if the browser cannot read this format.
         }
@@ -212,7 +229,9 @@ function CheckSection() {
       setAnalysisResult({ ...result, claimText: text, hasMedia: Boolean(media), hasImage: isImage(media) });
       if (!media) setPreview(null);
     } catch (error) {
-      setApiError(error.message || "Unable to analyze content right now.");
+      setApiError(signal.aborted
+        ? (mode === "Video" ? "The video check timed out. Try again with a shorter or smaller clip." : "The check timed out. Please try again.")
+        : error.message || "Unable to analyze content right now.");
       setAnalysisResult(null);
     } finally {
       setLocalLoading(false);

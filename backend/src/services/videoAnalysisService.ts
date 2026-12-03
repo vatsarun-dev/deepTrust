@@ -7,8 +7,9 @@ import { scanImage, scanConfiguration, type ScanFailure } from "./imageDetection
 
 const execFileAsync = promisify(execFile);
 const FRAME_POSITIONS = [0.03, 0.25, 0.5, 0.75, 0.97];
+const FRAME_BUDGET_MS = 20_000;
 
-async function inspectVideo(filePath: string) {
+async function inspectVideo(filePath: string, signal: AbortSignal) {
   const { stdout } = await execFileAsync(
     "ffprobe",
     [
@@ -20,7 +21,7 @@ async function inspectVideo(filePath: string) {
       "json",
       filePath,
     ],
-    { windowsHide: true, timeout: 15000 },
+    { windowsHide: true, signal },
   );
   const duration = Number(JSON.parse(stdout)?.format?.duration);
   if (!Number.isFinite(duration) || duration <= 0)
@@ -28,7 +29,7 @@ async function inspectVideo(filePath: string) {
   return duration;
 }
 
-async function extractFrames(filePath: string, duration: number) {
+async function extractFrames(filePath: string, duration: number, signal: AbortSignal) {
   const directory = await fs.mkdtemp(
     path.join(os.tmpdir(), "deeptrust-frames-"),
   );
@@ -50,13 +51,15 @@ async function extractFrames(filePath: string, duration: number) {
           filePath,
           "-frames:v",
           "1",
+          "-vf",
+          "scale=640:640:force_original_aspect_ratio=decrease",
           "-q:v",
           "3",
           output,
         ],
         {
           windowsHide: true,
-          timeout: 30000,
+          signal,
         },
       );
       if ((await fs.stat(output).catch(() => null))?.size) framePaths.push(output);
@@ -72,11 +75,13 @@ export async function analyzeVideo(file: { path: string }) {
   const configuration = scanConfiguration();
   if (configuration) return { ...configuration, mediaType: "video", syntheticMedia: { status: "ANALYSIS_UNAVAILABLE" } };
   let frameDirectory: string | undefined;
+  const frameDeadline = AbortSignal.timeout(FRAME_BUDGET_MS);
   try {
-    const duration = await inspectVideo(file.path);
-    const { directory, framePaths } = await extractFrames(file.path, duration);
+    const duration = await inspectVideo(file.path, frameDeadline);
+    const { directory, framePaths } = await extractFrames(file.path, duration, frameDeadline);
     frameDirectory = directory;
-    const results = await Promise.all(framePaths.map(frame => scanImage(frame)));
+    const providerDeadline = AbortSignal.timeout(15_000);
+    const results = await Promise.all(framePaths.map(frame => scanImage(frame, providerDeadline)));
     const scores = results.flatMap(result => result.status === "completed" ? [result.score] : []);
     const failures = [...new Set(results.flatMap(result => result.status === "completed" ? [] : [result.status]))];
     const status = failures.length ? failures[0] : scores.length ? "completed" : "frame_extraction_failed";
@@ -91,7 +96,7 @@ export async function analyzeVideo(file: { path: string }) {
       syntheticMedia: { status: status === "completed" ? "INCONCLUSIVE" : "ANALYSIS_UNAVAILABLE" },
     };
   } catch (error) {
-    const status: ScanFailure = error?.killed ? "timeout" : "frame_extraction_failed";
+    const status: ScanFailure = frameDeadline.aborted ? "timeout" : "frame_extraction_failed";
     return { status, mediaType: "video", scope: "sampled_frames" as const, syntheticMedia: { status: "ANALYSIS_UNAVAILABLE" } };
   } finally {
     if (frameDirectory) await fs.rm(frameDirectory, { recursive: true, force: true }).catch(() => null);
