@@ -9,7 +9,8 @@ RUN apt-get update \
 
 COPY requirements.txt ./
 RUN python3 -m venv /opt/deeptrust-venv \
-    && /opt/deeptrust-venv/bin/pip install --no-cache-dir -r requirements.txt
+    && /opt/deeptrust-venv/bin/pip install --no-cache-dir -r requirements.txt \
+    && ln -s /opt/deeptrust-venv /app/.venv
 
 COPY package.json package-lock.json ./
 RUN npm ci --include=dev

@@ -46,7 +46,8 @@ const scanMessages: Record<string, string> = {
   not_configured: "Missing or placeholder server configuration.",
   credentials_rejected: "Sightengine rejected the server credentials.",
   unsupported_media: "This media is outside Sightengine’s supported formats or limits.",
-  timeout: "The scan timed out.",
+  timeout: "Sightengine did not respond in time.",
+  frame_extraction_timeout: "The server reached its time limit while sampling frames.",
   rate_limit: "Sightengine reached a rate or usage limit.",
   provider_failure: "Sightengine could not complete the scan.",
   frame_extraction_failed: "The server could not extract video frames for the scan.",
@@ -157,6 +158,7 @@ function EvidenceList({ items, title }: { items?: Evidence[]; title: string }) {
 function CheckSection() {
   const sectionRef = useRef<HTMLElement>(null);
   const [mode, setMode] = useState<CheckMode | null>(null);
+  const [videoInput, setVideoInput] = useState<"upload" | "link">("upload");
   const [localLoading, setLocalLoading] = useState(false);
   const [videoStatus, setVideoStatus] = useState("");
   const [traceLoading, setTraceLoading] = useState(false);
@@ -175,9 +177,10 @@ function CheckSection() {
     setExplanationMode,
     setLoading,
   } = useAppContext();
-  const { register, handleSubmit, watch, reset, formState: { errors } } = useForm<{ text: string; media: FileList }>({ shouldUnregister: true });
+  const { register, handleSubmit, watch, reset, formState: { errors } } = useForm<{ text: string; media: FileList; videoUrl: string }>({ shouldUnregister: true });
   const mediaFiles = watch("media");
-  const formats = mode && mode !== "News" ? uploadFormats[mode] : null;
+  const checkingLink = mode === "Video" && videoInput === "link";
+  const formats = mode && mode !== "News" && !checkingLink ? uploadFormats[mode] : null;
   const mediaRegistration = formats ? register("media", {
     validate: (files) => {
       if (!files?.length) return `Choose a ${mode?.toLowerCase()} to check.`;
@@ -223,29 +226,37 @@ function CheckSection() {
     setAnalysisResult(null);
     setImageTraceResult(null);
     setDefenseKit(null);
+    setVideoInput("upload");
     setMode(nextMode);
   };
 
-  const onSubmit = async (data: { text: string; media: FileList }) => {
+  const onSubmit = async (data: { text: string; media: FileList; videoUrl: string }) => {
     const text = mode === "News" ? data.text?.trim() || "" : "";
     const media = formats ? data.media?.[0] || null : null;
+    const videoUrl = checkingLink ? data.videoUrl.trim() : "";
     setApiError("");
+    if (checkingLink && !externalScan) {
+      setApiError("Confirm that sampled frames can be sent to Sightengine to check a video link.");
+      return;
+    }
     if (mode === "Image" || mode === "Video") setAnalysisResult(null);
     setImageTraceResult(null);
     setDefenseKit(null);
     setLocalLoading(true);
     setLoading(true);
-    const signal = mode === "Video" ? undefined : AbortSignal.timeout(ANALYSIS_TIMEOUT_MS);
-    if (mode === "Video") setVideoStatus("Uploading video…");
+    const uploadingVideo = mode === "Video" && !checkingLink;
+    const signal = uploadingVideo ? undefined : AbortSignal.timeout(ANALYSIS_TIMEOUT_MS);
+    if (mode === "Video") setVideoStatus(checkingLink ? "Fetching and checking the YouTube video…" : "Uploading video…");
 
     try {
       const formData = new FormData();
       if (text) formData.append("text", text);
       if (media) formData.append("media", media);
-      if (media && externalScan) formData.append("externalScan", "true");
+      if (videoUrl) formData.append("videoUrl", videoUrl);
+      if ((media || videoUrl) && externalScan) formData.append("externalScan", "true");
       formData.append("explanationMode", explanationMode);
 
-      const { ok, status, result } = mode === "Video"
+      const { ok, status, result } = uploadingVideo
         ? await uploadVideo(formData, setVideoStatus)
         : await fetch(`${API_BASE_URL}/api/analyze`, { method: "POST", body: formData, signal })
           .then(async (response) => ({ ok: response.ok, status: response.status, result: await jsonResponse(response) }));
@@ -268,7 +279,7 @@ function CheckSection() {
         }
       }
 
-      setAnalysisResult({ ...result, claimText: text, hasMedia: Boolean(media), hasImage: isImage(media) });
+      setAnalysisResult({ ...result, claimText: text, hasMedia: Boolean(media || videoUrl), hasImage: isImage(media) });
       if (!media) setPreview(null);
     } catch (error) {
       setApiError(signal?.aborted
@@ -388,6 +399,34 @@ function CheckSection() {
             {errors.text ? <p className="mb-4 text-sm text-[var(--accent)]">{errors.text.message}</p> : null}
             </>}
 
+            {mode === "Video" && <fieldset disabled={localLoading} className="mb-4 flex gap-5 text-sm text-white/75">
+              <legend className="mb-2 font-medium">Video source</legend>
+              {(["upload", "link"] as const).map(source => (
+                <label key={source} className="flex items-center gap-2">
+                  <input type="radio" name="video-source" checked={videoInput === source} onChange={() => {
+                    setVideoInput(source);
+                    setPreview(null);
+                    setExternalScan(false);
+                    setAnalysisResult(null);
+                    setApiError("");
+                  }} />
+                  {source === "upload" ? "Upload a file" : "YouTube link"}
+                </label>
+              ))}
+            </fieldset>}
+            {checkingLink && <>
+              <label htmlFor="youtube-video" className="mb-2 block text-sm font-medium">YouTube video link</label>
+              <input id="youtube-video" type="url" disabled={localLoading} maxLength={2048}
+                placeholder="https://www.youtube.com/watch?v=…"
+                className="mb-2 block w-full rounded-xl border border-white/15 bg-black/25 p-3"
+                {...register("videoUrl", { required: "Enter a YouTube video link." })} />
+              {errors.videoUrl && <p className="mb-3 text-sm text-[var(--accent)]">{errors.videoUrl.message}</p>}
+              <label className="mb-4 flex items-start gap-2 text-sm text-white/70">
+                <input type="checkbox" checked={externalScan} disabled={localLoading} onChange={event => setExternalScan(event.target.checked)} />
+                Send sampled frames to Sightengine for an AI-generation estimate.
+              </label>
+            </>}
+
             {formats && mediaRegistration && <>
             <label htmlFor="check-media" className="mb-3 block text-sm uppercase tracking-[0.25em] text-white/55">Upload {mode?.toLowerCase()}</label>
             <input
@@ -450,7 +489,10 @@ function CheckSection() {
                   <p className="mt-2 text-sm leading-6 text-white/70">{analysisResult.claimMediaConsistency?.reason}</p>
                 </div>}
 
-                {media?.provenance && <div className="space-y-3 rounded-[1.25rem] border border-white/10 p-4">
+                {media?.source === "youtube" && <p className="text-sm text-white/70">
+                  This check uses sampled frames from YouTube. The score estimates AI-generation or editing signals in those frames.
+                </p>}
+                {media?.provenance && media.source !== "youtube" && <div className="space-y-3 rounded-[1.25rem] border border-white/10 p-4">
                   <h3 className="font-semibold">Local metadata findings</h3>
                   <p className="text-sm">{metadataMessages[media.provenance.metadata.status]}</p>
                   <dl className="grid grid-cols-2 gap-2 break-words text-sm text-white/70">
@@ -479,7 +521,12 @@ function CheckSection() {
                     {typeof imageScore === "number" && imageScore > 0.5 && <ImageGuidance score={imageScore} />}
                   </div>
                 ) : media?.visualScan && <div className="space-y-2 rounded-[1.25rem] border border-white/10 p-4">
-                  <h3 className="font-semibold">Optional Sightengine scan</h3>
+                  <h3 className="font-semibold">{media.source === "youtube" ? "YouTube video scan" : "Optional Sightengine scan"}</h3>
+                  {media.source === "youtube" && <p className="font-medium">
+                    {media.visualScan.status === "completed" && typeof media.visualScan.score === "number"
+                      ? media.visualScan.score > 0.5 ? "AI-generation signals detected in sampled frames" : "Low AI-generation signals in sampled frames"
+                      : "Inconclusive"}
+                  </p>}
                   {(media.visualScan.failures?.length ? media.visualScan.failures : [media.visualScan.status])
                     .map(status => <p key={status}>{scanMessages[status]}</p>)}
                   {media.visualScan.variables?.length ? <p>{media.visualScan.variables.join(", ")}</p> : null}

@@ -3,13 +3,26 @@ import { scanConfiguration, scanImage } from "./imageDetectionService.js";
 import { analyzeVideo } from "./videoAnalysisService.js";
 import { provenanceSummary } from "./credentialFindings.js";
 
-async function externalResult(file: Express.Multer.File, kind: "image" | "video", requested: boolean) {
+async function externalResult(file: Pick<Express.Multer.File, "path" | "mimetype"> & Partial<Express.Multer.File>, kind: "image" | "video", requested: boolean) {
   if (!requested) return { status: "not_requested" as const };
   const configuration = scanConfiguration();
   if (configuration) return configuration;
   if (kind === "image") return scanImage(file);
   const { syntheticMedia, mediaType, ...result } = await analyzeVideo(file);
   return result;
+}
+
+export async function verifyLinkedVideo(file: { path: string; mimetype: string }) {
+  const visualScan = await externalResult(file, "video", true);
+  const c2pa: import("./credentialFindings.js").CredentialFinding = { status: "linked_copy" };
+  return {
+    mediaType: "video",
+    source: "youtube",
+    provenance: { c2pa, metadata: { status: "not_checked", tags: {} }, browserFallback: false },
+    visualScan,
+    explanation: "The visual scan uses frames from the version served by YouTube.",
+    syntheticMedia: { status: "INCONCLUSIVE", isAiGenerated: null },
+  };
 }
 
 export async function verifyMedia(file: Express.Multer.File, kind: "image" | "video", externalScan = false) {

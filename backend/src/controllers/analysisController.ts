@@ -1,7 +1,10 @@
 import type { Request, Response, NextFunction } from "express";
 import fs from "fs/promises";
+import path from "node:path";
 import { verifyNews } from "../services/newsVerification.js";
-import { verifyMedia } from "../services/mediaVerification.js";
+import { verifyLinkedVideo, verifyMedia } from "../services/mediaVerification.js";
+import { downloadYoutubeVideo, youtubeVideoUrl } from "../services/youtubeVideo.js";
+import { scanConfiguration } from "../services/imageDetectionService.js";
 import { validateUploadedMedia } from "../services/mediaStorageService.js";
 import { isDatabaseReady } from "../config/db.js";
 import Verification from "../models/Verification.js";
@@ -85,9 +88,21 @@ async function analyzeContent(req: Request, res: Response, next: NextFunction) {
   const files = Array.isArray(req.files) ? undefined : req.files;
   const uploadedFile = files?.media?.[0] || files?.image?.[0] || null;
   const text = clean(req.body?.text);
+  const videoUrl = clean(req.body?.videoUrl);
+  let linkedFile: Awaited<ReturnType<typeof downloadYoutubeVideo>> | undefined;
 
   try {
-    if (!text && !uploadedFile) {
+    if (videoUrl) {
+      const url = youtubeVideoUrl(videoUrl);
+      if (uploadedFile || text || req.body.externalScan !== "true") {
+        throw Object.assign(new Error("Submit only the YouTube link and confirm the Sightengine scan."), { status: 400 });
+      }
+      if (scanConfiguration()) {
+        throw Object.assign(new Error("YouTube video checks require Sightengine to be configured on the server."), { status: 503 });
+      }
+      linkedFile = await downloadYoutubeVideo(url);
+    }
+    if (!text && !uploadedFile && !linkedFile) {
       res.status(400);
       throw new Error("Provide text, an image, a video, or text with media for analysis.");
     }
@@ -96,7 +111,8 @@ async function analyzeContent(req: Request, res: Response, next: NextFunction) {
 
     const [claimVerification, mediaResult] = await Promise.all([
       text ? verifyNews(text) : unverifiedWithoutClaim(),
-      uploadedFile && mediaInfo ? verifyMedia(uploadedFile, mediaInfo.kind, req.body.externalScan === "true") : null,
+      linkedFile ? verifyLinkedVideo(linkedFile)
+        : uploadedFile && mediaInfo ? verifyMedia(uploadedFile, mediaInfo.kind, req.body.externalScan === "true") : null,
     ]);
     const mediaVerification = mediaResult && { ...mediaResult, type: mediaResult.mediaType };
     const visual = mediaResult?.visualScan;
@@ -149,7 +165,7 @@ async function analyzeContent(req: Request, res: Response, next: NextFunction) {
     const persistence = await saveVerification({
       claim: text,
       claimVerification,
-      media: mediaInfo ? { type: mediaInfo.kind } : null,
+      media: mediaResult ? { type: mediaResult.mediaType } : null,
       mediaVerification,
       claimMediaConsistency,
       evidence: claimVerification.evidence || [],
@@ -160,6 +176,7 @@ async function analyzeContent(req: Request, res: Response, next: NextFunction) {
     next(error);
   } finally {
     if (uploadedFile?.path) await fs.unlink(uploadedFile.path).catch(() => null);
+    if (linkedFile) await fs.rm(path.dirname(linkedFile.path), { recursive: true, force: true }).catch(() => null);
   }
 }
 

@@ -7,7 +7,7 @@ const endpoint = "https://api.sightengine.com/1.0/check.json";
 const variables = ["SIGHTENGINE_API_USER", "SIGHTENGINE_API_SECRET"] as const;
 const imageLimit = 12_000_000;
 
-export type ScanFailure = "credentials_rejected" | "unsupported_media" | "timeout" | "rate_limit" | "provider_failure" | "frame_extraction_failed";
+export type ScanFailure = "credentials_rejected" | "unsupported_media" | "timeout" | "rate_limit" | "provider_failure" | "frame_extraction_failed" | "frame_extraction_timeout";
 export type ImageScan = { status: "completed"; score: number } | { status: ScanFailure };
 export type ScanConfiguration = { status: "not_configured"; variables: (typeof variables)[number][] } | null;
 

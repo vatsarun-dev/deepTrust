@@ -35,6 +35,8 @@ def youtube_video_url(value: str) -> str:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("url", type=youtube_video_url, help="YouTube video link")
+    parser.add_argument("--max-height", type=int, choices=(360, 480, 720, 1080, 2160),
+                        default=480, help="Maximum video height in pixels (default: 480)")
     args = parser.parse_args()
 
     if find_spec("yt_dlp") is None:
@@ -42,12 +44,15 @@ def main() -> int:
 
     output_dir = Path(__file__).resolve().parent / "downloads"
     can_merge = shutil.which("ffmpeg") and shutil.which("ffprobe")
+    height = args.max_height
+    progressive = f"b[height<={height}][ext=mp4]/b[height<={height}]"
+    video_format = f"bv[height<={height}][ext=mp4]+ba[ext=m4a]/{progressive}" if can_merge else progressive
     command = [
         sys.executable, "-m", "yt_dlp",
         "--ignore-config", "--no-playlist", "--no-overwrites", "--windows-filenames",
         "--paths", str(output_dir),
-        "--output", "%(title).150B [%(id)s].%(ext)s",
-        "--format", "bv*+ba/b" if can_merge else "b",
+        "--output", f"%(title).140B [%(id)s] [max-{height}p].%(ext)s",
+        "--format", video_format,
         "--print", "after_move:Saved to %(filepath)s", "--no-simulate",
     ]
     if shutil.which("node"):

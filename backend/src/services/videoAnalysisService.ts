@@ -6,7 +6,7 @@ import path from "path";
 import { scanImage, scanConfiguration, type ScanFailure } from "./imageDetectionService.js";
 
 const execFileAsync = promisify(execFile);
-const FRAME_POSITIONS = [0.03, 0.25, 0.5, 0.75, 0.97];
+const FRAME_POSITIONS = [0.5, 0.03, 0.97, 0.25, 0.75];
 const FRAME_BUDGET_MS = 20_000;
 
 async function inspectVideo(filePath: string, signal: AbortSignal) {
@@ -36,6 +36,7 @@ async function extractFrames(filePath: string, duration: number, signal: AbortSi
   const framePaths: string[] = [];
   try {
     for (let index = 0; index < FRAME_POSITIONS.length; index += 1) {
+      if (signal.aborted) break;
       const output = path.join(directory, `frame-${index + 1}.jpg`);
       const timestamp = Math.max(
         0,
@@ -47,6 +48,7 @@ async function extractFrames(filePath: string, duration: number, signal: AbortSi
           "-y",
           "-ss",
           String(timestamp),
+          "-noaccurate_seek",
           "-i",
           filePath,
           "-frames:v",
@@ -61,7 +63,9 @@ async function extractFrames(filePath: string, duration: number, signal: AbortSi
           windowsHide: true,
           signal,
         },
-      );
+      ).catch(error => {
+        if (!signal.aborted) throw error;
+      });
       if ((await fs.stat(output).catch(() => null))?.size) framePaths.push(output);
     }
     return { directory, framePaths };
@@ -83,7 +87,8 @@ export async function analyzeVideo(file: { path: string }) {
     const providerDeadline = AbortSignal.timeout(15_000);
     const results = await Promise.all(framePaths.map(frame => scanImage(frame, providerDeadline)));
     const scores = results.flatMap(result => result.status === "completed" ? [result.score] : []);
-    const failures = [...new Set(results.flatMap(result => result.status === "completed" ? [] : [result.status]))];
+    const failures = [...new Set<ScanFailure>(results.flatMap(result => result.status === "completed" ? [] : [result.status]))];
+    if (frameDeadline.aborted && framePaths.length < FRAME_POSITIONS.length) failures.unshift("frame_extraction_timeout");
     const status = failures.length ? failures[0] : scores.length ? "completed" : "frame_extraction_failed";
     return {
       status,
@@ -91,12 +96,12 @@ export async function analyzeVideo(file: { path: string }) {
       scope: "sampled_frames" as const,
       score: scores.length ? scores.reduce((sum, score) => sum + score, 0) / scores.length : null,
       framesScanned: scores.length,
-      framesSampled: framePaths.length,
+      framesSampled: FRAME_POSITIONS.length,
       failures,
       syntheticMedia: { status: status === "completed" ? "INCONCLUSIVE" : "ANALYSIS_UNAVAILABLE" },
     };
   } catch (error) {
-    const status: ScanFailure = frameDeadline.aborted ? "timeout" : "frame_extraction_failed";
+    const status: ScanFailure = frameDeadline.aborted ? "frame_extraction_timeout" : "frame_extraction_failed";
     return { status, mediaType: "video", scope: "sampled_frames" as const, syntheticMedia: { status: "ANALYSIS_UNAVAILABLE" } };
   } finally {
     if (frameDirectory) await fs.rm(frameDirectory, { recursive: true, force: true }).catch(() => null);

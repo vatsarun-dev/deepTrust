@@ -24,6 +24,7 @@ export interface AnalysisResult {
     claimBreakdown?: { claim: string; verdict: string; reason?: string }[];
   };
   mediaVerification?: {
+    source?: "youtube";
     explanation: string;
     syntheticMedia: { status: string; confidence?: number | null };
     visualScan: {

@@ -3,6 +3,17 @@ import assert from "node:assert/strict";
 import axios from "axios";
 import { scanImage } from "../services/imageDetectionService.js";
 import { verifyMedia } from "../services/mediaVerification.js";
+import { youtubeVideoUrl } from "../services/youtubeVideo.js";
+
+test("YouTube checks accept one canonical video and reject other hosts and playlists", () => {
+  const url = "https://www.youtube.com/watch?v=aqz-KE-bpKQ";
+  assert.equal(youtubeVideoUrl(url + "&list=example"), url);
+  assert.equal(youtubeVideoUrl("https://youtu.be/aqz-KE-bpKQ"), url);
+  assert.equal(youtubeVideoUrl("https://youtube.com/shorts/aqz-KE-bpKQ"), url);
+  for (const invalid of ["https://www.youtube.com.evil.example/watch?v=aqz-KE-bpKQ", "https://youtube.com/playlist?list=example", "http://127.0.0.1/"]) {
+    assert.throws(() => youtubeVideoUrl(invalid), { status: 400 });
+  }
+});
 
 test("opt-in gates the provider, and Python failure preserves a completed scan", async t => {
   const keys = ["SIGHTENGINE_API_USER", "SIGHTENGINE_API_SECRET", "PYTHON_BIN"] as const;
@@ -34,7 +45,7 @@ test("opt-in gates the provider, and Python failure preserves a completed scan",
   assert.equal(post.mock.callCount(), 0);
 
   const result = await verifyMedia(file, "image", true);
-  assert.equal(result.provenance.c2pa.status, "interpreter_missing");
+  assert.equal(result.provenance.c2pa.declaration, undefined);
   assert.deepEqual(result.visualScan, { status: "completed", score: 0.92 });
   assert.equal(result.syntheticMedia.status, "INCONCLUSIVE");
   assert.equal(post.mock.callCount(), 1);

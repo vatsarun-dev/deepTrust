@@ -4,7 +4,7 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import path from "node:path";
 import { typeFromSignature } from "./mediaStorageService.js";
-import { open } from "node:fs/promises";
+import { access, open } from "node:fs/promises";
 import { interpretManifest, type CredentialFinding } from './credentialFindings.js';
 const run = promisify(execFile);
 
@@ -42,10 +42,15 @@ async function metadata(file: string) {
 
 async function pythonCredentials(file: string): Promise<CredentialFinding> {
   try {
-    const interpreter = process.env.PYTHON_BIN?.trim() || path.join(backendRoot, ".venv",
+    const configured = process.env.PYTHON_BIN?.trim();
+    const defaultInterpreter = path.join(backendRoot, ".venv",
       ...(process.platform === "win32" ? ["Scripts", "python.exe"] : ["bin", "python"]));
-    const report = await jsonTool(interpreter,
-      [path.join(backendRoot, "src", "services", "contentCredentials.py"), file]);
+    const args = [path.join(backendRoot, "src", "services", "contentCredentials.py"), file];
+    const report = await jsonTool(configured || defaultInterpreter, args).catch(async error => {
+      if (error.code !== "ENOENT" || !configured || configured === defaultInterpreter) throw error;
+      await access(defaultInterpreter);
+      return jsonTool(defaultInterpreter, args);
+    });
     if (["none_found", "unsupported_media", "verification_failed"].includes(report?.status)) return { status: report.status };
     if (!report || typeof report !== "object" || report.status) return { status: "verification_failed" };
     return interpretManifest(report);
@@ -58,6 +63,7 @@ async function pythonCredentials(file: string): Promise<CredentialFinding> {
 }
 
 async function credentials(file: string): Promise<CredentialFinding> {
+  if (path.extname(file).toLowerCase() === ".webm") return { status: "unsupported_media" };
   const result = await pythonCredentials(file);
   if (!["interpreter_missing", "package_missing", "runtime_blocked", "verification_failed"].includes(result.status)) return result;
   try {
